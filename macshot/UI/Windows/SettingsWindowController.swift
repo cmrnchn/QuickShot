@@ -1239,7 +1239,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.addArrangedSubview(sectionHeader(L("Keyboard Shortcuts")))
         stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
 
-        for slot in HotkeyManager.HotkeySlot.allCases {
+        for slot in HotkeyManager.visibleSlots {
             let field = NSTextField()
             field.isEditable = false
             field.isSelectable = false
@@ -2603,7 +2603,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     // MARK: - Load settings
 
     func refreshShortcutDisplaysForKeyboardLayout() {
-        for slot in HotkeyManager.HotkeySlot.allCases {
+        for slot in HotkeyManager.visibleSlots {
             hotkeyFields[slot]?.stringValue = HotkeyManager.displayString(for: slot)
         }
         for action in EditorCommandShortcutManager.Action.allCases {

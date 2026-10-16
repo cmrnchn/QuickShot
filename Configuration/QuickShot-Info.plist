@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>QuickShot</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Image</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.png</string>
+				<string>public.jpeg</string>
+				<string>public.tiff</string>
+				<string>com.compuserve.gif</string>
+				<string>public.heic</string>
+				<string>public.heif</string>
+				<string>org.webmproject.webp</string>
+				<string>com.microsoft.bmp</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleName</key>
+	<string>QuickShot</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Google OAuth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.92758256085-8gkpg2b9to7bu7to0vgh9c7af755hp5d</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>QuickShot Actions</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>quickshot</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>macshot can show a webcam overlay during screen recordings.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>macshot can record microphone audio during screen recordings.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>macshot transcribes your recordings on this Mac to create captions. Audio is not uploaded.</string>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>Privacy - Screen Capture Usage Description</key>
+	<string>macshot needs screen recording permission to capture screenshots.</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+</dict>
+</plist>

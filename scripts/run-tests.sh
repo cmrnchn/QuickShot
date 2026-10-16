@@ -17,6 +17,9 @@ test_args=(
   -parallel-testing-enabled NO
   CODE_SIGNING_ALLOWED=NO
 )
+# Isolate dependency checkouts and build output when running alongside another build.
+if [[ -n "${MACSHOT_DERIVED_DATA:-}" ]]; then test_args+=(-derivedDataPath "$MACSHOT_DERIVED_DATA"); fi
+if [[ -n "${MACSHOT_SOURCE_PACKAGES:-}" ]]; then test_args+=(-clonedSourcePackagesDirPath "$MACSHOT_SOURCE_PACKAGES"); fi
 for test_filter in "$@"; do
   if [[ "$test_filter" == --offline ]]; then
     test_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) OFFLINE')

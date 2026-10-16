@@ -66,5 +66,15 @@ final class QuickShotClipboardTests: XCTestCase {
         let restored = try await QSClipboardStore(directory: root).load()
         XCTAssertEqual(restored.first?.text, "durable")
     }
+    func testIndexStoresPayloadSeparately() async throws {
+        let root = temporaryRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let item = try QSClipboardItem(text: "payload", richData: Data("rich".utf8))
+        _ = try await QSClipboardStore(directory: root).insert(item)
+        let entries = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("index.json"))) as? [[String: Any]])
+        XCTAssertNil(entries.first?["text"]); XCTAssertNil(entries.first?["richData"])
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent(item.id.uuidString + ".txt")), "payload")
+        let restored = try await QSClipboardStore(directory: root).load()
+        XCTAssertEqual(restored.first?.text, "payload"); XCTAssertEqual(restored.first?.richData, Data("rich".utf8))
+    }
     private func temporaryRoot() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 }

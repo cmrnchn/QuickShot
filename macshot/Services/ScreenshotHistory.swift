@@ -145,6 +145,10 @@ final class ScreenshotHistory {
             self.pendingSnapshotBytes -= bytes
             self.pendingSaves -= 1
             if self.pendingRecords[record.id]?.revision == record.revision { self.pendingRecords.removeValue(forKey: record.id) }
+            #if QUICKSHOT
+            // QuickShot: only committed captures become editable shelf entries.
+            if success { QSCoordinator.shared.captureCommitted(record.id) }
+            #endif
             completion?(success)
         }
     }

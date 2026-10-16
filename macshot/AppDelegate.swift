@@ -314,7 +314,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // something references ScreenshotHistory.shared.
         _ = ScreenshotHistory.shared
 
+        // QuickShot: its fork must never start the stock updater.
+        #if QUICKSHOT
+        updaterController = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+        #else
         updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+        #endif
         // Disable silent update downloads — updates should only apply
         // via explicit user action ("Check for Updates..." / Install),
         // so an automatic update can't be mistaken for a silent crash.
@@ -330,6 +335,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             setMenuBarIconVisible(false)
         }
         registerHotkey()
+        #if QUICKSHOT
+        // QuickShot: start the local clipboard subsystem after menus/hotkeys.
+        QSCoordinator.shared.start()
+        #endif
         // Pre-warm CoreAudio so the first capture sound doesn't stall ~1s.
         if let sound = Self.captureSound {
             sound.volume = 0
@@ -619,7 +628,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        terminationCoordinator.request(hasActiveWork: recordingEngine != nil || MediaExportCoordinator.shared.hasActiveJobs || ScreenshotHistory.shared.hasPendingWrites,
+        #if QUICKSHOT
+        let clipboardWork = QSCoordinator.shared.hasPendingWork
+        #else
+        let clipboardWork = false
+        #endif
+        return terminationCoordinator.request(hasActiveWork: clipboardWork || recordingEngine != nil || MediaExportCoordinator.shared.hasActiveJobs || ScreenshotHistory.shared.hasPendingWrites,
             drain: { [weak self] in
                 if let self, let engine = self.recordingEngine {
                     self.terminatingAfterRecording = true
@@ -630,6 +644,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                 }
                 await MediaExportCoordinator.shared.waitUntilIdle()
                 await ScreenshotHistory.shared.waitUntilIdle()
+                #if QUICKSHOT
+                await QSCoordinator.shared.drain()
+                #endif
             }, terminate: { sender.terminate(nil) })
     }
 
@@ -810,9 +827,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         }
     }
 
+    #if QUICKSHOT
+    @objc private func openQuickShot() { QSCoordinator.shared.showShelf() }
+    #endif
     private func rebuildStatusBarMenu() {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        #if QUICKSHOT
+        let shelf = NSMenuItem(title: "Clipboard History", action: #selector(openQuickShot), keyEquivalent: "")
+        shelf.target = self; HotkeyManager.applyMenuShortcut(for: .clipboardShelf, to: shelf)
+        menu.addItem(shelf); menu.addItem(.separator())
+        #endif
 
         for itemID in CaptureMenuItemID.orderedItems() {
             menu.addItem(makeCaptureMenuItem(itemID))
@@ -998,6 +1023,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                 DispatchQueue.main.async { self?.clearHistorySilently() }
             }
         )
+        #if QUICKSHOT
+        let status = HotkeyManager.shared.register(slot: .clipboardShelf) {
+            MainActor.assumeIsolated { QSCoordinator.shared.showShelf() }
+        }
+        if status != noErr { QSCoordinator.shared.report(QSHotkeyResult.describe(status)) }
+        #endif
     }
 
     private var pendingRecordMode: Bool = false
@@ -1032,7 +1063,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     /// Call when a macshot window closes. If no titled windows remain,
     /// switches to accessory activation policy and returns focus to
     /// the previous app (or the next regular app in line).
-    func returnFocusIfNeeded() {
+    // QuickShot: remember the app from which the clipboard shelf was opened.
+    func rememberClipboardFocus(_ app: NSRunningApplication?) {
+        if let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = app }
+    }
+    func returnFocusIfNeeded(clipboardTarget: NSRunningApplication? = nil) {
+        if let target = clipboardTarget, !target.isTerminated, target.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            Self.activateApp(target); return
+        }
         captureTimingTrace?.mark("returnFocusIfNeeded entered")
         let appToActivate = previousApp
         previousApp = nil
@@ -2398,7 +2436,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "tiff", "tif", "bmp", "gif", "heic", "heif", "webp", "icns"]
         let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
         for url in urls {
-            if url.scheme == "macshot" {
+            // QuickShot: accept its distinct external-action URL scheme.
+            if url.scheme == "macshot" || (BuildVariant.displayName == "QuickShot" && url.scheme == "quickshot") {
                 let urlSchemeEnabled = UserDefaults.standard.object(forKey: "urlSchemeEnabled") as? Bool ?? true
                 guard urlSchemeEnabled else { continue }
                 if Self.screenCaptureURLActions.contains(url.host ?? "") {
@@ -2488,7 +2527,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
 
     @objc private func checkForUpdates() {
         NSApp.activate(ignoringOtherApps: true)
+        #if QUICKSHOT
+        QSCoordinator.shared.report("QuickShot updates are disabled until a dedicated update feed is configured.")
+        #else
         updaterController.checkForUpdates(nil)
+        #endif
     }
 
     @objc private func quitApp() {

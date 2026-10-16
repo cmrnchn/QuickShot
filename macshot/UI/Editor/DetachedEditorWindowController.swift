@@ -99,7 +99,7 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         // in the Dock menu, Window menu, and Mission Control.
         let dateFmt = DateFormatter()
         dateFmt.dateFormat = "HH:mm:ss"
-        win.title = "macshot Editor · \(dateFmt.string(from: Date()))"
+        win.title = "\(BuildVariant.displayName) Editor · \(dateFmt.string(from: Date()))"
         win.minSize = NSSize(width: minW, height: minH)
         win.maxSize = NSSize(width: screenFrame.width, height: screenFrame.height)
         win.isReleasedWhenClosed = false
@@ -203,7 +203,12 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         // Snapshot the clean baseline for unsaved-changes detection.
         captureCleanBaseline(view)
 
+        #if QUICKSHOT
+        // QuickShot: retain the same editor renderer above a persistent shelf.
+        win.contentView = QSScreenshotWorkspaceHost.wrap(container, window: win)
+        #else
         win.contentView = container
+        #endif
         win.makeKeyAndOrderFront(nil)
         win.makeFirstResponder(view)
         NSApp.activate(ignoringOtherApps: true)

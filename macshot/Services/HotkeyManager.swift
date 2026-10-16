@@ -22,6 +22,7 @@ class HotkeyManager {
         case captureLastArea = 10
         case pinFromClipboard = 11
         case clearHistory = 12
+        case clipboardShelf = 13
 
         var keyCodeKey: String {
             switch self {
@@ -36,6 +37,7 @@ class HotkeyManager {
             case .openFromClipboard: return "hotkeyOpenClipboardKeyCode"
             case .captureLastArea: return "hotkeyCaptureLastAreaKeyCode"
             case .pinFromClipboard: return "hotkeyPinClipboardKeyCode"
+            case .clipboardShelf: return "qsShelfKeyCode"
             case .clearHistory: return "hotkeyClearHistoryKeyCode"
             }
         }
@@ -53,6 +55,7 @@ class HotkeyManager {
             case .openFromClipboard: return "hotkeyOpenClipboardModifiers"
             case .captureLastArea: return "hotkeyCaptureLastAreaModifiers"
             case .pinFromClipboard: return "hotkeyPinClipboardModifiers"
+            case .clipboardShelf: return "qsShelfModifiers"
             case .clearHistory: return "hotkeyClearHistoryModifiers"
             }
         }
@@ -74,6 +77,7 @@ class HotkeyManager {
             case .openFromClipboard: return L("Open from Clipboard")
             case .captureLastArea: return L("Capture Last Area")
             case .pinFromClipboard: return L("Pin from Clipboard")
+            case .clipboardShelf: return "Clipboard History"
             case .clearHistory: return L("Clear History")
             }
         }
@@ -91,6 +95,7 @@ class HotkeyManager {
             case .openFromClipboard: return 0  // no default hotkey
             case .captureLastArea: return 0    // no default hotkey
             case .pinFromClipboard: return 0    // no default hotkey
+            case .clipboardShelf: return UInt32(kVK_ANSI_V)
             case .clearHistory: return 0        // no default hotkey
             }
         }
@@ -103,6 +108,13 @@ class HotkeyManager {
         }
     }
 
+    static var visibleSlots: [HotkeySlot] {
+        #if QUICKSHOT
+        return HotkeySlot.allCases
+        #else
+        return HotkeySlot.allCases.filter { $0 != .clipboardShelf }
+        #endif
+    }
     private var hotKeyRefs: [HotkeySlot: EventHotKeyRef] = [:]
     private var callbacks: [HotkeySlot: () -> Void] = [:]
     private var eventHandlerRef: EventHandlerRef?
@@ -110,7 +122,8 @@ class HotkeyManager {
     private init() {}
 
     /// Register a callback for a hotkey slot. Reads keyCode/modifiers from UserDefaults.
-    func register(slot: HotkeySlot, callback: @escaping () -> Void) {
+    @discardableResult
+    func register(slot: HotkeySlot, callback: @escaping () -> Void) -> OSStatus {
         callbacks[slot] = callback
 
         // Unregister existing hotkey for this slot
@@ -120,7 +133,7 @@ class HotkeyManager {
         }
 
         let (keyCode, modifiers) = Self.readHotkey(for: slot)
-        guard modifiers != 0 || Self.isFunctionKey(keyCode) else { return }  // no modifiers = disabled (unless function key)
+        guard modifiers != 0 || Self.isFunctionKey(keyCode) else { return noErr }  // no modifiers = disabled (unless function key)
 
         installEventHandler()
         var ref: EventHotKeyRef?
@@ -133,6 +146,7 @@ class HotkeyManager {
         if status == noErr, let ref = ref {
             hotKeyRefs[slot] = ref
         }
+        return status
     }
 
     /// Register all hotkeys with their callbacks.

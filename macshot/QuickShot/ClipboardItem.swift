@@ -1,14 +1,14 @@
 import Foundation
 import CryptoKit
 
-enum QSKind: String, Codable, CaseIterable, Sendable { case text, script, json, url, image, file }
+nonisolated enum QSKind: String, Codable, CaseIterable, Sendable { case text, script, json, url, image, file }
 
-enum QSError: LocalizedError {
+nonisolated enum QSError: LocalizedError {
     case message(String)
     var errorDescription: String? { if case .message(let s) = self { return s }; return nil }
 }
 
-struct QSClipboardItem: Codable, Identifiable, Sendable {
+nonisolated struct QSClipboardItem: Codable, Identifiable, Sendable {
     var id: UUID
     var kind: QSKind
     var text: String?
@@ -21,6 +21,8 @@ struct QSClipboardItem: Codable, Identifiable, Sendable {
     var captureID: String?
     var hash: String
     var imageFile: String?
+    var textFile: String?
+    var richFile: String?
     var byteCount: Int { (text?.utf8.count ?? 0) + (imageData?.count ?? 0) + (richData?.count ?? 0) }
     var title: String { kind == .image ? "Screenshot / image" : String((text ?? files.first?.lastPathComponent ?? "Copied item").split(separator: "\n").first.map(String.init)?.prefix(65) ?? "Copied item") }
 
@@ -31,23 +33,28 @@ struct QSClipboardItem: Codable, Identifiable, Sendable {
     }
     init(image: Data, source: String = "Clipboard", captureID: String? = nil) throws {
         guard image.count <= 33_554_432 else { throw QSError.message("Image exceeds the 32 MiB clipboard history limit.") }
-        id = UUID(); kind = .image; text = nil; imageData = image; richData = nil; files = []; date = Date(); self.source = source; pinned = false; self.captureID = captureID
-        hash = Self.digest(image); imageFile = id.uuidString + ".png"
+        try QSImagePolicy.validate(image)
+        let png = try QSImagePolicy.png(image)
+        guard png.count <= 33_554_432 else { throw QSError.message("PNG image exceeds the 32 MiB clipboard history limit.") }
+        id = UUID(); kind = .image; text = nil; imageData = png; richData = nil; files = []; date = Date(); self.source = source; pinned = false; self.captureID = captureID
+        hash = Self.digest(png); imageFile = id.uuidString + ".png"
     }
     init(files: [URL], source: String) {
         id = UUID(); kind = .file; text = nil; imageData = nil; richData = nil; self.files = files; date = Date(); self.source = source; pinned = false; imageFile = nil
         hash = Self.digest(Data(files.map(\.absoluteString).joined(separator: "\n").utf8))
     }
     static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
-    enum CodingKeys: String, CodingKey { case id, kind, text, richData, files, date, source, pinned, captureID, hash, imageFile }
+    enum CodingKeys: String, CodingKey { case id, kind, text, richData, files, date, source, pinned, captureID, hash, imageFile, textFile, richFile }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); text = c.decodeOptional(.text)
         kind = c.decode(.kind, or: .text); richData = c.decodeOptional(.richData); files = c.decode(.files, or: [])
         date = c.decode(.date, or: Date(timeIntervalSince1970: 0)); source = c.decode(.source, or: "Clipboard"); pinned = c.decode(.pinned, or: false)
-        captureID = c.decodeOptional(.captureID); imageFile = c.decodeOptional(.imageFile); imageData = nil
+        captureID = c.decodeOptional(.captureID); imageFile = c.decodeOptional(.imageFile); textFile = c.decodeOptional(.textFile); richFile = c.decodeOptional(.richFile); imageData = nil
         hash = c.decode(.hash, or: Self.digest(Data((text ?? "").utf8)))
         guard (text?.utf8.count ?? 0) <= 1_048_576, (richData?.count ?? 0) <= 1_048_576 else { throw QSError.message("Invalid clipboard history text size.") }
         if let imageFile { guard imageFile == id.uuidString + ".png" else { throw QSError.message("Invalid history image path.") } }
+        if let textFile { guard textFile == id.uuidString + ".txt" else { throw QSError.message("Invalid history text path.") } }
+        if let richFile { guard richFile == id.uuidString + ".rtf" else { throw QSError.message("Invalid history rich-text path.") } }
     }
 }
