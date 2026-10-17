@@ -45,7 +45,7 @@ active app after focus returns.
 
 Select a recognized script, or use Treat as script on ordinary text. Edit the
 script, choose a supported interpreter, working folder and literal arguments
-(one per line), then Review & Run. The review shows the exact code/configuration.
+(a JSON array of strings, such as `["--flag", "two words", "line\nline"]`), then Review & Run. Unknown shebangs require you to choose an interpreter explicitly. The review shows the exact code/configuration.
 Choose a durable folder for the reviewed script and launcher. Terminal runs
 outside QuickShot's sandbox with your normal user permissions; each execution
 needs a fresh confirmation. Output and exit status appear in Terminal. QuickShot
@@ -55,12 +55,14 @@ nothing. Script and launcher files remain available after closing QuickShot.
 ## Workflows
 
 Load a preset or create a workflow, choose input type and ordered steps, configure
-image resize and save folder, then save. Incompatible chains are rejected. Preview
+image resize, redaction categories and save folder, then save. Incompatible chains are rejected. Preview
 computes real pure transformations and lists effects it skips. Run asks you to
 confirm effects and performs steps in order; failure/cancellation stops future
 steps and reports earlier completed effects. Saved-path-dependent transformations
-cannot be computed in Preview. Script workflows open script review; they never
-auto-execute copied scripts.
+cannot be computed in Preview. Script review must be the final workflow step. It stops the workflow as awaiting
+review; use Review & Run in the script workspace to confirm an exact execution.
+Workflows never auto-execute copied scripts. Unsaved workflow drafts and text/script
+edits require a discard choice before navigating away.
 
 ## Verification
 

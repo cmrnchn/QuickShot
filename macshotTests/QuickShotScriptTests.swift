@@ -20,4 +20,17 @@ final class QuickShotScriptTests: XCTestCase {
         let code = QSTerminalLauncher.launcher(script: URL(fileURLWithPath: "/tmp/a b.sh"), interpreter: "/bin/zsh", arguments: ["--help"], directory: "/tmp/a b")
         XCTAssertTrue(code.contains("cd -- '/tmp/a b'")); XCTAssertTrue(code.contains("'/bin/zsh' '/tmp/a b.sh' '--help'")); XCTAssertTrue(code.contains("status=$?"))
     }
+    func testShebangSelectsExactKnownInterpreterAndGatesUnknown() {
+        XCTAssertEqual(QSScriptDocument(text: "#!/bin/sh\necho hi").interpreter, "/bin/sh")
+        XCTAssertEqual(QSScriptDocument(text: "#!/usr/bin/env bash\necho hi").interpreter, "/bin/bash")
+        XCTAssertEqual(QSScriptDocument(text: "#!/usr/bin/env python3\nprint(1)").interpreter, "/usr/bin/python3")
+        XCTAssertEqual(QSScriptDocument(text: "#!/usr/bin/ruby\nputs 1").interpreter, "")
+        XCTAssertEqual(QSScriptDocument(text: "#!/custom/python-helper\nx").interpreter, "")
+    }
+    func testArgumentEditorPreservesNewlinesEmptyAndLiteralValues() throws {
+        let values = ["a\nb", "", "$(whoami)`x`'", "--flag"]
+        let json = String(decoding: try JSONEncoder().encode(values), as: UTF8.self)
+        XCTAssertEqual(try QSScriptArguments.parse(json), values)
+        XCTAssertThrowsError(try QSScriptArguments.parse("one\ntwo"))
+    }
 }

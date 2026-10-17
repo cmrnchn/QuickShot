@@ -30,4 +30,24 @@ final class QuickShotWorkflowTests: XCTestCase {
         let workflow = QSWorkflow(name: "bad", input: .text, steps: [.validateJSON, .copy])
         do { _ = try await QSWorkflowExecutor.preview(workflow, item: input); XCTFail("Validation must stop") } catch {}
     }
+    func testScriptReviewMustBeTerminal() {
+        XCTAssertThrowsError(try QSWorkflowValidator.validate(QSWorkflow(name: "bad", input: .script, steps: [.reviewScript, .save, .copy])))
+        XCTAssertNoThrow(try QSWorkflowValidator.validate(QSWorkflow(name: "review", input: .script, steps: [.trim, .reviewScript])))
+    }
+    func testDraftChangesRemainDirtyUntilSuccessfulSave() {
+        let original = QSWorkflow(name: "Original", input: .text, steps: [.copy])
+        var state = QSWorkflowDraftState(saved: original)
+        var edited = original; edited.name = "Changed"; edited.steps = [.trim, .copy]
+        XCTAssertTrue(state.isDirty(edited)); XCTAssertFalse(state.isDirty(original))
+        state.didSave(edited); XCTAssertFalse(state.isDirty(edited))
+        edited.folderBookmark = Data([1]); XCTAssertTrue(state.isDirty(edited))
+    }
+    func testSelectedRedactionCategoriesSurviveSaveAndAffectDirtyState() throws {
+        var workflow = QSWorkflow(name: "Email only", input: .image, steps: [.redact, .copy])
+        workflow.redactionCategories = [.email]
+        let restored = try JSONDecoder().decode(QSWorkflow.self, from: JSONEncoder().encode(workflow))
+        XCTAssertEqual(restored.redactionCategories, [.email])
+        let state = QSWorkflowDraftState(saved: workflow)
+        workflow.redactionCategories = [.ssn]; XCTAssertTrue(state.isDirty(workflow))
+    }
 }

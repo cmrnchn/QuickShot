@@ -2,6 +2,7 @@ import Cocoa
 
 @MainActor
 final class QSWindowController: NSWindowController, NSWindowDelegate {
+    var discardDecision: (String) -> Bool = QSUI.canDiscard
     private let coordinator: QSCoordinator
     private let workspace = NSView()
     private let status = QSUI.label("Stored on this Mac · Cmd+Shift+V")
@@ -38,13 +39,17 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
         workspace.subviews.forEach { $0.removeFromSuperview() }; QSUI.pin(view, to: workspace)
     }
     func canLeaveWorkspace() -> Bool {
-        if let script = workspace.subviews.first as? QSScriptWorkspaceController { return script.canLeave() }
-        if let text = activeTextView, text.string != activeOriginal { return QSUI.canDiscard("Discard unsaved text edits?") }
+        if let script = workspace.subviews.first as? QSScriptWorkspaceController { return script.canLeave(discard: discardDecision) }
+        if let workflowView { return workflowView.canLeave(discard: discardDecision) }
+        if let text = activeTextView, text.string != activeOriginal { return discardDecision("Discard unsaved text edits?") }
         return true
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { canLeaveWorkspace() }
     func showWorkflows() { guard canLeaveWorkspace() else { return }; let view = QSWorkflowBuilderController(coordinator: coordinator); workflowView = view; mount(view) }
-    func showScript(_ item: QSClipboardItem) { workflowView = nil; displayedID = item.id; mount(QSScriptWorkspaceController(item: item, coordinator: coordinator)) }
+    @discardableResult func showScript(_ item: QSClipboardItem) -> Bool {
+        guard canLeaveWorkspace() else { return false }
+        workflowView = nil; displayedID = item.id; mount(QSScriptWorkspaceController(item: item, coordinator: coordinator)); return true
+    }
     func renderSelection() {
         guard workflowView == nil else { return }
         guard let item = coordinator.selected ?? coordinator.items.first else { mount(QSUI.stack([QSUI.label("Your clipboard, with more possibilities", size: 22, bold: true), QSUI.label("Copy text, a script, a link or an image to get started. Captures and copied content stay on this Mac."), QSButton("Capture screenshot") { [weak self] in self?.window?.orderOut(nil); (NSApp.delegate as? AppDelegate)?.perform(NSSelectorFromString("captureScreen")) }])); return }
@@ -77,7 +82,13 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
                 do { coordinator?.transform(QSTextTransform.allCases[index - 1], item: try QSClipboardItem(text: value, source: "QuickShot edit")) } catch { QSUI.error(error) }
             }
             actions.addArrangedSubview(transform); actions.addArrangedSubview(apply)
-            actions.addArrangedSubview(QSButton("Treat as script") { [weak self] in guard let self else { return }; self.mount(QSScriptWorkspaceController(item: item, coordinator: self.coordinator)) })
+            actions.addArrangedSubview(QSButton("Treat as script") { [weak self, weak text] in
+                guard let self, let value = text?.string else { return }
+                do {
+                    var edited = try QSClipboardItem(text: value, source: "QuickShot edit"); edited.kind = .script
+                    self.mount(QSScriptWorkspaceController(item: edited, coordinator: self.coordinator))
+                } catch { QSUI.error(error) }
+            })
         }
         preview.heightAnchor.constraint(greaterThanOrEqualToConstant: 230).isActive = true
         let buttons = actions.arrangedSubviews

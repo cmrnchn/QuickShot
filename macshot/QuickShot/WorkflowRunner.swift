@@ -1,5 +1,7 @@
 import Foundation
 
+nonisolated struct QSWorkflowAwaitingReview: Error {}
+
 nonisolated struct QSWorkflowRunError: LocalizedError {
     let completed: [String]
     let cause: String
@@ -16,14 +18,15 @@ enum QSWorkflowRunner {
                 try Task.checkCancellation()
                 if step.isEffect { current = try await effect(step, current) }
                 else {
-                    var single = QSWorkflow(name: step.title, input: current.kind, steps: [step]); single.maximumDimension = definition.maximumDimension
+                    var single = QSWorkflow(name: step.title, input: current.kind, steps: [step]); single.maximumDimension = definition.maximumDimension; single.redactionCategories = definition.redactionCategories
                     let result = try await QSWorkflowExecutor.preview(single, item: current)
                     if let data = result.image { current = try QSClipboardItem(image: data, source: "QuickShot workflow") }
                     else if let text = result.text { current = try QSClipboardItem(text: text, source: "QuickShot workflow") }
                 }
+                if step == .reviewScript { throw QSWorkflowAwaitingReview() }
                 completed.append(step.title)
             }
             return current
-        } catch { throw QSWorkflowRunError(completed: completed, cause: error.localizedDescription) }
+        } catch is QSWorkflowAwaitingReview { throw QSWorkflowAwaitingReview() } catch { throw QSWorkflowRunError(completed: completed, cause: error.localizedDescription) }
     }
 }

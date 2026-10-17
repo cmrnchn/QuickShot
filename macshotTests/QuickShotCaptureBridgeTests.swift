@@ -7,4 +7,9 @@ final class QuickShotCaptureBridgeTests: XCTestCase {
     }
     func testFailedCaptureSaveHasNoHistoryLink() { XCTAssertNil(QSCaptureLink(id: "capture", hash: "a", committed: false).editableID(for: "a")) }
     func testMissingEditableSidecarUsesFlattenedImage() { XCTAssertFalse(QSCaptureLink.canRestoreEditable(sidecarsValid: false, matchingRevision: true)); XCTAssertFalse(QSCaptureLink.canRestoreEditable(sidecarsValid: true, matchingRevision: false)) }
+    func testRevisionChangedDuringHashReadCannotRestoreEditable() {
+        XCTAssertFalse(QSCaptureLink.sameRevision(verified: "A", current: "B"))
+        XCTAssertFalse(QSCaptureLink.sameRevision(verified: "A", current: nil))
+        XCTAssertTrue(QSCaptureLink.sameRevision(verified: "A", current: "A"))
+    }
 }

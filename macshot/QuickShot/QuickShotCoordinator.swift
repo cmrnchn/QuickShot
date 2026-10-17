@@ -61,14 +61,14 @@ final class QSCoordinator: NSObject {
                 self.refresh()
                 let defaults = UserDefaults.standard
                 let types = defaults.stringArray(forKey: "qsPromptTypes") ?? ["script", "image", "json", "url"]
-                if showPrompt, !defaults.bool(forKey: "qsPromptsDisabled"), types.contains(item.kind.rawValue) { self.prompt.show(item) }
+                if showPrompt, !defaults.bool(forKey: "qsPromptsDisabled"), types.contains(item.kind.rawValue) { self.prompt.show(self.items.first { $0.hash == item.hash && $0.kind == item.kind } ?? item) }
             } catch { self.report(error.localizedDescription) }
         }
     }
     func refresh() { shelves.allObjects.forEach { $0.refresh() }; shelfWindow?.renderSelection() }
-    func select(_ item: QSClipboardItem) {
-        if selected?.id != item.id, shelfWindow?.canLeaveWorkspace() == false { refresh(); return }
-        selected = item; refresh()
+    @discardableResult func select(_ item: QSClipboardItem) -> Bool {
+        if selected?.id != item.id, shelfWindow?.canLeaveWorkspace() == false { refresh(); return false }
+        selected = item; refresh(); return true
     }
     func showShelf() {
         let front = NSWorkspace.shared.frontmostApplication
@@ -153,7 +153,8 @@ final class QSCoordinator: NSObject {
             if let id = item.captureID, let entry = ScreenshotHistory.shared.entries.first(where: { $0.id == id }) {
                 let url = ScreenshotHistory.shared.fileURL(for: entry)
                 let savedHash = await Task.detached { (try? Data(contentsOf: url)).map(QSClipboardItem.digest) }.value
-                let matching = QSCaptureLink(id: id, hash: savedHash ?? "", committed: savedHash != nil).editableID(for: item.hash) != nil
+                let unchanged = Self.editableOutputUnchanged(entry, verifiedURL: url, history: ScreenshotHistory.shared)
+                let matching = unchanged && QSCaptureLink(id: id, hash: savedHash ?? "", committed: savedHash != nil).editableID(for: item.hash) != nil
                 let editable = matching ? ScreenshotHistory.shared.loadEditableCapture(for: entry) : nil
                 if QSCaptureLink.canRestoreEditable(sidecarsValid: editable != nil, matchingRevision: matching), let editable {
                     DetachedEditorWindowController.open(image: editable.rawImage, annotations: editable.annotations, historyEntryID: id, editState: editable.editState); return
@@ -162,10 +163,17 @@ final class QSCoordinator: NSObject {
             if let image = NSImage(data: data) { DetachedEditorWindowController.open(image: image, disableBeautify: true) }
         }
     }
-    func saveWorkflow(_ definition: QSWorkflow) {
-        do { try QSWorkflowValidator.validate(definition) } catch { report(error.localizedDescription); return }
+    static func editableOutputUnchanged(_ entry: HistoryEntry, verifiedURL: URL, history: ScreenshotHistory) -> Bool {
+        guard let current = history.entries.first(where: { $0.id == entry.id }) else { return false }
+        // The main actor cannot publish another revision between this check and
+        // synchronous editable-sidecar loading. Bind it to the bytes actually read.
+        return QSCaptureLink.sameRevision(verified: entry.revision, current: current.revision)
+            && history.fileURL(for: current) == verifiedURL
+    }
+    func saveWorkflow(_ definition: QSWorkflow, completion: ((Bool) -> Void)? = nil) {
+        do { try QSWorkflowValidator.validate(definition) } catch { report(error.localizedDescription); completion?(false); return }
         pendingWrites += 1
-        Task { [weak self] in guard let self else { return }; defer { self.pendingWrites -= 1 }; do { self.workflows = try await self.workflowStore.upsert(definition); self.onWorkflowsChanged?(); self.onStatus?("Workflow saved"); } catch { self.report(error.localizedDescription) } }
+        Task { [weak self] in guard let self else { return }; defer { self.pendingWrites -= 1 }; do { self.workflows = try await self.workflowStore.upsert(definition); self.onWorkflowsChanged?(); self.onStatus?("Workflow saved"); completion?(true) } catch { self.report(error.localizedDescription); completion?(false) } }
     }
     func openReference(_ item: QSClipboardItem) throws {
         if let text = item.text, QSTransforms.safeURL(text), let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) { guard NSWorkspace.shared.open(url) else { throw QSError.message("Could not open this URL.") } }
@@ -199,13 +207,16 @@ extension QSCoordinator {
                         guard let url = savedURL else { throw QSError.message("No saved file is available.") }
                         let path = try QSClipboardItem(text: url.path, source: "QuickShot saved path"); self.copy(path); return path
                     case .open: if let url = savedURL { guard NSWorkspace.shared.open(url) else { throw QSError.message("Could not open saved file.") } } else { try self.openReference(current) }
-                    case .reviewScript: self.select(current); self.showShelf(); self.shelfWindow?.showScript(current)
+                    case .reviewScript:
+                        self.showShelf()
+                        guard self.shelfWindow?.showScript(current) == true else { throw CancellationError() }
+                        self.selected = current; self.refresh()
                     default: throw QSError.message("Unsupported workflow effect.")
                     }
                     return current
                 }
                 self.onStatus?("Workflow completed")
-            } catch { if Task.isCancelled { self.onStatus?(error.localizedDescription) } else { self.report(error.localizedDescription) } }
+            } catch is QSWorkflowAwaitingReview { self.onStatus?("Workflow awaiting script review. Use Review & Run to review the exact script; the script has not run. Earlier workflow effects remain in place.") } catch { if Task.isCancelled { self.onStatus?(error.localizedDescription) } else { self.report(error.localizedDescription) } }
         }
     }
     private func workflowFolder(_ definition: QSWorkflow) throws -> URL {

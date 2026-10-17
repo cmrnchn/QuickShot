@@ -21,4 +21,11 @@ final class QuickShotWorkflowRunnerTests: XCTestCase {
         task.cancel()
         do { _ = try await task.value; XCTFail("Must cancel") } catch {}
     }
+    @MainActor func testReviewStopsAsAwaitingReviewRatherThanCompleted() async throws {
+        var count = 0
+        do {
+            _ = try await QSWorkflowRunner.run(QSWorkflow(name: "review", input: .script, steps: [.reviewScript]), item: QSClipboardItem(text: "#!/bin/sh\necho hi")) { _, item in count += 1; return item }
+            XCTFail("Must await review")
+        } catch is QSWorkflowAwaitingReview { XCTAssertEqual(count, 1) }
+    }
 }

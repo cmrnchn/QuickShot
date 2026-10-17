@@ -151,3 +151,16 @@
 - [ ] Run `scripts/run-tests.sh` and `scripts/run-tests.sh --offline`; run Release `xcodebuild -scheme macshot -configuration Release build CODE_SIGNING_ALLOWED=NO` and offline equivalent; run QuickShot Release build through the build script. Retain logs and results for failures.
 - [ ] Run native probe in light/dark at representative window sizes; verify Cmd+Shift+V, real annotation composition, OCR, script review, workflow effects and shutdown draining. Permission-dependent live checks are reported rather than falsely marked passed.
 - [ ] Inspect `git diff --stat`, stage only intended files, commit final deliverable. Report local app path, test evidence and permission steps. No push/publication or replacement installation.
+
+## Delivery record — 2026-10-17
+
+Native execution implemented Tasks 1–7 on `codex/visual-shelf`. Components use
+QS prefixes and some planned helper files are consolidated into the coordinator,
+workflow definition/runner and native controls. Test names and commit boundaries
+were consolidated; the original checklist is preserved as the planning recipe,
+not a claim that every named fixture was independently implemented. The final
+verification report records actual coverage, review fixes, deviations and live
+permission checks: `docs/quickshot-verification.md`.
+
+The packaged local app is `build/QuickShot.app`; it was opened at the user's
+explicit request. No merge, push, publication, migration or replacement install.

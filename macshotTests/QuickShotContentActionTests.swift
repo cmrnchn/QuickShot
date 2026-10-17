@@ -19,4 +19,10 @@ final class QuickShotContentActionTests: XCTestCase {
         XCTAssertFalse(QSTransforms.safeURL("file:///etc/passwd"))
     }
     func testImageResizePreservesAspectRatio() { XCTAssertEqual(QSTransforms.fittedSize(width: 1600, height: 900, maximum: 1200), NSSize(width: 1200, height: 675)) }
+    func testRedactionUsesOnlySelectedCategories() throws {
+        XCTAssertTrue(try QSTransforms.hasSensitiveText("alex@example.com", categories: [.email]))
+        XCTAssertFalse(try QSTransforms.hasSensitiveText("alex@example.com", categories: [.ssn]))
+        XCTAssertFalse(try QSTransforms.hasSensitiveText("alex@example.com", categories: []))
+        XCTAssertTrue(try QSTransforms.hasSensitiveText("123-45-6789", categories: [.ssn]))
+    }
 }

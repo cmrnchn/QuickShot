@@ -4,6 +4,7 @@ import Cocoa
 final class QSWorkflowBuilderController: NSView {
     private let coordinator: QSCoordinator
     private var draft = QSWorkflow.presets[0]
+    private var savedState = QSWorkflowDraftState(saved: QSWorkflow.presets[0])
     private let name = NSTextField()
     private let input = NSPopUpButton()
     private let prompt = NSButton(checkboxWithTitle: "Show in copy prompt", target: nil, action: nil)
@@ -22,8 +23,8 @@ final class QSWorkflowBuilderController: NSView {
             presets.removeAllItems(); presets.addItems(withTitles: self.coordinator.workflows.map(\.name))
             if let index = self.coordinator.workflows.firstIndex(where: { $0.id == self.draft.id }) { presets.selectItem(at: index) }
         }
-        let choose = QSButton("Load") { [weak self, weak presets] in guard let self, let index = presets?.indexOfSelectedItem, self.coordinator.workflows.indices.contains(index) else { return }; self.draft = self.coordinator.workflows[index]; self.restoreFields(); self.renderSteps() }
-        let fresh = QSButton("New") { [weak self] in guard let self else { return }; self.draft = QSWorkflow(name: "New workflow", input: self.coordinator.selected?.kind ?? .text, steps: [.copy]); self.restoreFields(); self.renderSteps() }
+        let choose = QSButton("Load") { [weak self, weak presets] in guard let self, let index = presets?.indexOfSelectedItem, self.coordinator.workflows.indices.contains(index), self.canLeave() else { return }; self.draft = self.coordinator.workflows[index]; self.savedState.didSave(self.draft); self.restoreFields(); self.renderSteps() }
+        let fresh = QSButton("New") { [weak self] in guard let self, self.canLeave() else { return }; self.draft = QSWorkflow(name: "New workflow", input: self.coordinator.selected?.kind ?? .text, steps: [.copy]); self.restoreFields(); self.renderSteps() }
         let header = QSUI.stack([QSUI.label("Custom workflows", size: 20, bold: true), presets, choose, fresh], vertical: false)
         let fields = QSUI.stack([QSUI.field("Name", name), QSUI.field("Accepts", input), prompt], vertical: false)
         steps.orientation = .vertical; steps.alignment = .leading; steps.spacing = 6
@@ -33,19 +34,24 @@ final class QSWorkflowBuilderController: NSView {
         scroll.heightAnchor.constraint(equalToConstant: 175).isActive = true
         let add = QSButton("Add step") { [weak self, weak picker] in guard let self, let index = picker?.indexOfSelectedItem, QSWorkflowStep.allCases.indices.contains(index) else { return }; self.syncFields(); self.draft.steps.append(QSWorkflowStep.allCases[index]); self.renderSteps() }
         let folder = QSButton("Choose save folder…") { [weak self] in self?.chooseFolder() }
-        let controls = QSUI.stack([picker, add, QSUI.label("Resize max px:", size: 12), dimension, folder], vertical: false)
+        let controls = QSUI.stack([picker, add], vertical: false)
+        let options = QSUI.stack([QSUI.label("Resize max px:", size: 12), dimension, QSButton("Redaction categories…") { [weak self] in self?.chooseRedactionCategories() }, folder], vertical: false)
         dimension.widthAnchor.constraint(equalToConstant: 65).isActive = true
         let actions = QSUI.stack([
-            QSButton("Save workflow") { [weak self] in guard let self else { return }; self.syncFields(); self.coordinator.saveWorkflow(self.draft) },
+            QSButton("Save workflow") { [weak self] in guard let self else { return }; self.syncFields(); let snapshot = self.draft; self.coordinator.saveWorkflow(snapshot) { [weak self] success in if success { self?.savedState.didSave(snapshot) } } },
             QSButton("Delete workflow") { [weak self] in guard let self else { return }; self.coordinator.removeWorkflow(self.draft) },
             QSButton("Preview result") { [weak self] in self?.preview() },
             QSButton("Run workflow") { [weak self] in guard let self, let item = self.coordinator.selected else { return }; self.syncFields(); self.coordinator.runWorkflow(self.draft, item: item) },
             QSButton("Cancel run") { [weak coordinator] in coordinator?.cancelWorkflow() }
         ], vertical: false)
-        let stack = QSUI.stack([header, fields, scroll, controls, sourceLabel, actions]); scroll.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let stack = QSUI.stack([header, fields, scroll, controls, options, sourceLabel, actions]); scroll.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         QSUI.pin(stack, to: self); restoreFields(); renderSteps()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func canLeave(discard: (String) -> Bool = QSUI.canDiscard) -> Bool {
+        syncFields()
+        return !savedState.isDirty(draft) || discard("Discard unsaved workflow changes?")
+    }
     private func syncFields() { draft.name = name.stringValue; draft.input = QSKind(rawValue: input.titleOfSelectedItem ?? "text") ?? .text; draft.inPrompt = prompt.state == .on; draft.maximumDimension = min(8192, max(1, dimension.integerValue)) }
     private func restoreFields() { name.stringValue = draft.name; input.selectItem(withTitle: draft.input.rawValue); prompt.state = draft.inPrompt ? .on : .off; dimension.integerValue = draft.maximumDimension }
     private func renderSteps() {
@@ -59,6 +65,16 @@ final class QSWorkflowBuilderController: NSView {
             steps.addArrangedSubview(row)
         }
         sourceLabel.stringValue = "Selected: \(coordinator.selected?.title ?? "none") · Originals preserved"
+    }
+    private func chooseRedactionCategories() {
+        let alert = NSAlert(); alert.messageText = "Workflow redaction categories"
+        let buttons = QSRedactionCategory.allCases.map { category -> NSButton in
+            let button = NSButton(checkboxWithTitle: category.title, target: nil, action: nil)
+            button.state = draft.redactionCategories.contains(category) ? .on : .off; return button
+        }
+        let choices = QSUI.stack(buttons); choices.frame = NSRect(x: 0, y: 0, width: 330, height: 160); alert.accessoryView = choices
+        alert.addButton(withTitle: "Use categories"); alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { draft.redactionCategories = zip(QSRedactionCategory.allCases, buttons).compactMap { $0.1.state == .on ? $0.0 : nil }; sourceLabel.stringValue = "Redact: " + draft.redactionCategories.map(\.title).joined(separator: ", ") }
     }
     private func chooseFolder() {
         let p = NSOpenPanel(); p.canChooseFiles = false; p.canChooseDirectories = true; p.canCreateDirectories = true

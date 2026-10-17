@@ -42,21 +42,40 @@ nonisolated enum QSTransforms {
         try VNImageRequestHandler(data: data).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
-    static func redact(_ data: Data) throws -> Data {
+    static func hasSensitiveText(_ text: String, categories: [QSRedactionCategory]) throws -> Bool {
+        let range = NSRange(text.startIndex..., in: text)
+        return try categories.contains { try NSRegularExpression(pattern: $0.pattern).firstMatch(in: text, range: range) != nil }
+    }
+    static func redact(_ data: Data, categories: [QSRedactionCategory] = QSRedactionCategory.allCases) throws -> Data {
         let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate
         try VNImageRequestHandler(data: data).perform([request])
         guard let rep = NSBitmapImageRep(data: data), let cg = rep.cgImage,
               let ctx = CGContext(data: nil, width: rep.pixelsWide, height: rep.pixelsHigh, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw QSError.message("Cannot redact image.") }
         let width = CGFloat(rep.pixelsWide), height = CGFloat(rep.pixelsHigh)
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let expression = try NSRegularExpression(pattern: #"(?i)([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|\b\d{3}-\d{2}-\d{4}\b|\b(?:\d[ -]?){13,19}\b|bearer\s+\S+|AKIA[A-Z0-9]{16})"#)
+        let expressions = try categories.map { try NSRegularExpression(pattern: $0.pattern) }
         ctx.setFillColor(CGColor(gray: 0, alpha: 1))
         for line in request.results ?? [] {
-            guard let text = line.topCandidates(1).first?.string, expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else { continue }
+            guard let text = line.topCandidates(1).first?.string, expressions.contains(where: { $0.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }) else { continue }
             let box = line.boundingBox
             ctx.fill(CGRect(x: box.minX * width - 3, y: box.minY * height - 3, width: box.width * width + 6, height: box.height * height + 6))
         }
         guard let image = ctx.makeImage(), let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw QSError.message("Cannot encode redacted image.") }
         return png
     }
+}
+
+nonisolated enum QSRedactionCategory: String, Codable, CaseIterable, Sendable {
+    case email, ssn, card, bearer, awsKey
+    var title: String { switch self {
+    case .email: return "Email addresses"; case .ssn: return "Social Security numbers"
+    case .card: return "Card numbers"; case .bearer: return "Bearer tokens"; case .awsKey: return "AWS access keys"
+    } }
+    var pattern: String { switch self {
+    case .email: return #"(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}"#
+    case .ssn: return #"\b\d{3}-\d{2}-\d{4}\b"#
+    case .card: return #"\b(?:\d[ -]?){13,19}\b"#
+    case .bearer: return #"(?i)bearer\s+\S+"#
+    case .awsKey: return #"AKIA[A-Z0-9]{16}"#
+    } }
 }

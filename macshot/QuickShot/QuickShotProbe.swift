@@ -23,7 +23,9 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                 let json = try QSClipboardItem(text: "{\"history\":\"local\",\"copyPrompt\":true}", source: "Generated fixture")
                 for item in [json, text, script, png] { _ = try await c.store.insert(item) }
                 c.items = try await c.store.load(); c.selected = png
-                let w = QSWindowController(coordinator: c); controller = w; w.showWindow(nil); w.window?.makeKeyAndOrderFront(nil)
+                let w = QSWindowController(coordinator: c); controller = w
+                if ProcessInfo.processInfo.environment["QS_PROBE_MINIMUM"] == "1", let window = w.window { window.setFrame(NSRect(origin: window.frame.origin, size: window.minSize), display: false) }
+                w.showWindow(nil); w.window?.makeKeyAndOrderFront(nil)
                 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                     w.window?.appearance = NSAppearance(named: appearance)
                     c.select(png); w.renderSelection(); try snapshot(w.window, root.appendingPathComponent("shelf-\(appearance.rawValue).png"))
@@ -32,9 +34,38 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                     // Return through the real navigation action rather than a test-only reset API.
                     if let view = w.window?.contentView { findButton("Clipboard & actions", in: view)?.performClick(nil) }
                 }
+                var navigationFailures: [String] = []
+                // Exercise real editable views and the same navigation guard used by workflows.
+                c.selected = text; w.renderSelection()
+                guard let normalEditor = findTextView(in: w.window!.contentView!) else { throw QSError.message("Text editor missing.") }
+                normalEditor.string = "edited script content"
+                findButton("Treat as script", in: w.window!.contentView!)?.performClick(nil)
+                guard let scriptEditor = findTextView(in: w.window!.contentView!) else { throw QSError.message("Script editor missing.") }
+                if scriptEditor.string != "edited script content" { navigationFailures.append("Treat as script lost current edits") }
+                scriptEditor.string = "unsaved script edit"
+                w.discardDecision = { _ in false }
+                let navigated = w.showScript(script)
+                if navigated || findTextView(in: w.window!.contentView!)?.string != "unsaved script edit" { navigationFailures.append("Keep editing was overridden by script navigation") }
+                w.discardDecision = { _ in true }
+                w.showWorkflows()
+                if let name = findField("Share a clean capture", in: w.window!.contentView!) { name.stringValue = "Unsaved workflow draft" }
+                w.discardDecision = { _ in false }
+                if w.canLeaveWorkspace() { navigationFailures.append("Unsaved workflow was not protected") }
+                guard navigationFailures.isEmpty else { throw QSError.message(navigationFailures.joined(separator: "; ")) }
+                w.discardDecision = { _ in true }
+                let duplicate = try QSClipboardItem(text: script.text!, source: "Repeated generated fixture")
+                c.selected = text
+                c.record(duplicate, showPrompt: true)
+                while c.pendingWrites > 0 { await Task.yield() }
+                guard let copyPanel = NSApp.windows.first(where: { $0.title == "Script copied" }), let openActions = findButton("Open actions", in: copyPanel.contentView!) else { throw QSError.message("Duplicate-copy prompt missing.") }
+                openActions.performClick(nil)
+                guard c.selected?.id == script.id, c.items.contains(where: { $0.id == c.selected?.id }) else { throw QSError.message("Duplicate-copy prompt selected a discarded identity.") }
                 let redacted = try await Task.detached { try QSTransforms.redact(image) }.value
                 let recognized = try await Task.detached { try QSTransforms.recognize(redacted) }.value
                 guard !recognized.contains("alex@example.com") else { throw QSError.message("Redacted text leaked into OCR.") }
+                var categoryWorkflow = QSWorkflow(name: "SSN only", input: .image, steps: [.redact, .copy]); categoryWorkflow.redactionCategories = [.ssn]
+                let categoryResult = try await QSWorkflowRunner.run(categoryWorkflow, item: png) { _, current in current }
+                guard let categoryImage = categoryResult.imageData, try QSTransforms.recognize(categoryImage).contains("alex@example.com") else { throw QSError.message("Workflow did not respect selected redaction categories.") }
                 let preview = try await QSWorkflowExecutor.preview(QSWorkflow.presets[2], item: json)
                 guard preview.text?.contains("history") == true else { throw QSError.message("JSON preview failed.") }
                 let restored = try await QSClipboardStore(directory: root.appendingPathComponent("store/Clipboard")).load()
@@ -44,7 +75,7 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                     DetachedEditorWindowController.open(image: native, annotations: [mark], disableBeautify: true)
                     if let editor = NSApp.windows.first(where: { $0.title.contains("Editor") }) { try snapshot(editor, root.appendingPathComponent("screenshot-editor.png")) }
                 }
-                try Data("PASS: native shelf, script/workflow workspaces, light/dark snapshots, generated screenshot editor, real OCR/redaction, JSON preview, relaunch persistence. No system clipboard writes, real scripts, uploads or capture permissions used.\n".utf8).write(to: root.appendingPathComponent("result.txt"), options: .atomic)
+                try Data("PASS: native shelf, script/workflow workspaces, light/dark snapshots, generated screenshot editor, real OCR/redaction, JSON preview, relaunch persistence, edited text-to-script transfer, Keep editing navigation, workflow draft protection, duplicate prompt identity, selected redaction categories. No system clipboard writes, real scripts, uploads or capture permissions used.\n".utf8).write(to: root.appendingPathComponent("result.txt"), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
                 NSLog("QuickShot probe failed: %@", error.localizedDescription)
@@ -53,12 +84,22 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
         }
     }
     private func findButton(_ title: String, in view: NSView) -> NSButton? { if let b = view as? NSButton, b.title == title { return b }; for child in view.subviews { if let b = findButton(title, in: child) { return b } }; return nil }
+    private func findTextView(in view: NSView) -> NSTextView? {
+        if let text = view as? NSTextView { return text }
+        for child in view.subviews { if let found = findTextView(in: child) { return found } }; return nil
+    }
+    private func findField(_ value: String, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.stringValue == value, field.isEditable { return field }
+        for child in view.subviews { if let found = findField(value, in: child) { return found } }; return nil
+    }
     private func snapshot(_ window: NSWindow?, _ url: URL) throws {
         guard let view = window?.contentView else { throw QSError.message("Window missing.") }
         view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
-        if let navigation = findButton("Clipboard & actions", in: view) {
-            let rect = view.convert(navigation.bounds, from: navigation)
-            guard view.bounds.contains(rect) else { throw QSError.message("Navigation is clipped outside the window.") }
+        for title in ["Clipboard & actions", "Copy script", "Review & Run", "Save workflow", "Pin / Unpin"] {
+            if let button = findButton(title, in: view) {
+                let rect = view.convert(button.bounds, from: button)
+                guard view.bounds.contains(rect) else { throw QSError.message("\(title) is clipped outside the window.") }
+            }
         }
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw QSError.message("Cannot snapshot native view.") }
         view.effectiveAppearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: rep) }

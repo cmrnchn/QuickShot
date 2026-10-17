@@ -46,4 +46,27 @@ final class QuickShotNativeServiceTests: XCTestCase {
         monitor.excludedApps = []; pb.clearContents(); pb.setString("allowed text", forType: .string); monitor.poll()
         XCTAssertTrue(received)
     }
+    @MainActor func testCommitDuringHashReadInvalidatesVerifiedOutput() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = DispatchQueue(label: "QSRevisionTest")
+        let history = ScreenshotHistory(directory: root, writeQueue: writer)
+        let image = ImageProbe.solidImage(width: 40, height: 30)
+        let id = try XCTUnwrap(history.add(image: image))
+        await history.waitUntilIdle()
+        let original = try XCTUnwrap(history.entries.first)
+        let originalURL = history.fileURL(for: original)
+        writer.suspend()
+        history.updateEntry(id: id, compositedImage: image, rawImage: nil, annotations: nil)
+        let pending: HistoryEntry
+        do { pending = try XCTUnwrap(history.entries.first) } catch { writer.resume(); throw error }
+        let verifiedURL = history.fileURL(for: pending)
+        writer.resume()
+        XCTAssertEqual(pending.revision, original.revision, "Pending saves must not appear in committed entries")
+        XCTAssertEqual(verifiedURL, originalURL)
+        await history.waitUntilIdle()
+        XCTAssertNotEqual(pending.revision, history.entries.first?.revision)
+        XCTAssertNotEqual(verifiedURL, history.fileURL(for: pending))
+        XCTAssertFalse(QSCoordinator.editableOutputUnchanged(pending, verifiedURL: verifiedURL, history: history))
+    }
 }
