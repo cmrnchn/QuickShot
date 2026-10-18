@@ -15,7 +15,10 @@ final class QSCoordinator: NSObject {
     var targetApp: NSRunningApplication?
     var pendingWrites = 0
     private var queuedClipboardBytes = 0
-    var hasPendingWork: Bool { pendingWrites > 0 || workflowTask != nil }
+    var hasPendingWork: Bool { pendingWrites > 0 || workflowTask != nil || ocrTask != nil }
+    private var historyWindow: QSHistoryShelfController?
+    private var ocrTask: Task<Void, Never>?
+    private var failedOCR = Set<UUID>()
     private var shelfWindow: QSWindowController?
     private let prompt = QSCopyPromptController()
     private var imageTask: Task<Void, Never>?
@@ -38,7 +41,7 @@ final class QSCoordinator: NSObject {
         monitor.excludedApps = Set(UserDefaults.standard.stringArray(forKey: "qsExcludedApps") ?? [])
         Task { [weak self] in
             guard let self else { return }
-            do { self.items = try await self.store.load(); self.workflows = try await self.workflowStore.load(); self.refresh() }
+            do { self.items = try await self.store.load(); self.workflows = try await self.workflowStore.load(); self.refresh(); self.scheduleOCR() }
             catch { self.report(error.localizedDescription) }
         }
         if !UserDefaults.standard.bool(forKey: "qsRetentionNoticeSeen") {
@@ -48,7 +51,7 @@ final class QSCoordinator: NSObject {
         }
         monitor.start()
     }
-    func drain() async { monitor.stop(); prompt.close(); workflowTask?.cancel(); imageTask?.cancel(); await workflowTask?.value; await imageTask?.value; while pendingWrites > 0 { await Task.yield() }; await store.drain() }
+    func drain() async { monitor.stop(); prompt.close(); workflowTask?.cancel(); imageTask?.cancel(); ocrTask?.cancel(); await ocrTask?.value; await workflowTask?.value; await imageTask?.value; while pendingWrites > 0 { await Task.yield() }; await store.drain() }
     func record(_ item: QSClipboardItem, showPrompt: Bool = false, selectResult: Bool = false) {
         guard pendingWrites < 32, queuedClipboardBytes <= 67_108_864 - item.byteCount else { report("Clipboard history is busy. This item was skipped; the system clipboard is unchanged."); return }
         queuedClipboardBytes += item.byteCount
@@ -58,7 +61,7 @@ final class QSCoordinator: NSObject {
             do {
                 self.items = try await self.store.insert(item)
                 if self.selected == nil || selectResult { self.selected = self.items.first { $0.hash == item.hash && $0.kind == item.kind } }
-                self.refresh()
+                self.refresh(); self.scheduleOCR()
                 let defaults = UserDefaults.standard
                 let types = defaults.stringArray(forKey: "qsPromptTypes") ?? ["script", "image", "json", "url"]
                 if showPrompt, !defaults.bool(forKey: "qsPromptsDisabled"), types.contains(item.kind.rawValue) { self.prompt.show(self.items.first { $0.hash == item.hash && $0.kind == item.kind } ?? item) }
@@ -73,10 +76,46 @@ final class QSCoordinator: NSObject {
     func showShelf() {
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { targetApp = front; (NSApp.delegate as? AppDelegate)?.rememberClipboardFocus(front) }
+        if historyWindow == nil { historyWindow = QSHistoryShelfController(coordinator: self) }
+        historyWindow?.present()
+    }
+    private func showWorkspace() {
         if shelfWindow == nil { shelfWindow = QSWindowController(coordinator: self) }
         shelfWindow?.showWindow(nil); shelfWindow?.window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
-    func showWorkflows() { showShelf(); shelfWindow?.showWorkflows() }
+    func showWorkflows() { showWorkspace(); shelfWindow?.showWorkflows() }
+    func openSelectedEditor() {
+        guard let item = selected else { return }
+        historyWindow?.window?.orderOut(nil)
+        if item.kind == .image { openImage(item) }
+        else { showWorkspace(); shelfWindow?.renderSelection() }
+    }
+    func copyRecognizedText() {
+        guard let item = selected, let text = item.ocrText ?? item.text, !text.isEmpty else { onStatus?("No recognized text is available yet."); return }
+        do { copy(try QSClipboardItem(text: text, source: "QuickShot on-device OCR"), plain: true) } catch { report(error.localizedDescription) }
+    }
+    var pendingOCRCount: Int { items.filter { $0.kind == .image && $0.ocrText == nil && !failedOCR.contains($0.id) }.count }
+    var failedOCRCount: Int { items.filter { failedOCR.contains($0.id) }.count }
+    func scheduleOCR() {
+        guard ocrTask == nil else { return }
+        ocrTask = Task { [weak self] in
+            guard let self else { return }; defer { self.ocrTask = nil }
+            while !Task.isCancelled, let item = self.items.first(where: { $0.kind == .image && $0.ocrText == nil && !self.failedOCR.contains($0.id) }), let data = item.imageData {
+                do {
+                    let job = QSOnDeviceOCRJob()
+                    let worker = Task.detached(priority: .utility) { try job.recognize(data) }
+                    let text = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { job.cancel(); worker.cancel() })
+                    try Task.checkCancellation()
+                    self.items = try await self.store.setOCR(item.id, hash: item.hash, text: String(text.prefix(250_000)))
+                    if self.selected?.id == item.id { self.selected = self.items.first { $0.id == item.id } }
+                    self.refresh()
+                } catch {
+                    if Task.isCancelled { return }
+                    self.failedOCR.insert(item.id); self.onStatus?("On-device OCR failed for one image. The original image is preserved.")
+                }
+            }
+        }
+    }
     func report(_ message: String) { onStatus?(message); if shelfWindow?.window?.isVisible != true { NSLog("QuickShot: %@", message); let a = NSAlert(); a.messageText = "QuickShot"; a.informativeText = message; a.runModal() } }
     func copy(_ item: QSClipboardItem, plain: Bool = false) {
         let pb = pasteboard; pb.clearContents()
@@ -93,7 +132,7 @@ final class QSCoordinator: NSObject {
         let trusted = AXIsProcessTrusted()
         if !trusted { let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary; _ = AXIsProcessTrustedWithOptions(options); report("Copied. Enable Accessibility for QuickShot to paste automatically, or press Cmd+V yourself."); return }
         guard let target = targetApp, !target.isTerminated, target.processIdentifier != ProcessInfo.processInfo.processIdentifier else { report("Copied. The original destination is unavailable; paste manually."); return }
-        shelfWindow?.window?.orderOut(nil); (NSApp.delegate as? AppDelegate)?.returnFocusIfNeeded(clipboardTarget: target)
+        historyWindow?.window?.orderOut(nil); shelfWindow?.window?.orderOut(nil); (NSApp.delegate as? AppDelegate)?.returnFocusIfNeeded(clipboardTarget: target)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak target] in
             guard let self, let target, !target.isTerminated, QSPastePolicy.maySend(trusted: AXIsProcessTrusted(), target: target.processIdentifier, frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier, own: ProcessInfo.processInfo.processIdentifier) else { self?.onStatus?("Copied; destination changed before paste."); return }
             guard let code = (UInt32(0)...UInt32(50)).first(where: { KeyboardShortcutMatcher.currentLayoutCharacter(for: $0)?.lowercased() == "v" }) else { self.onStatus?("Copied. No paste key is available in this keyboard layout; paste manually."); return }
@@ -208,7 +247,7 @@ extension QSCoordinator {
                         let path = try QSClipboardItem(text: url.path, source: "QuickShot saved path"); self.copy(path); return path
                     case .open: if let url = savedURL { guard NSWorkspace.shared.open(url) else { throw QSError.message("Could not open saved file.") } } else { try self.openReference(current) }
                     case .reviewScript:
-                        self.showShelf()
+                        self.showWorkspace()
                         guard self.shelfWindow?.showScript(current) == true else { throw CancellationError() }
                         self.selected = current; self.refresh()
                     default: throw QSError.message("Unsupported workflow effect.")

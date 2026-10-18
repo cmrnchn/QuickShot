@@ -12,7 +12,7 @@ The stock macshot Debug/Release configurations and update feed remain available;
 QuickShot does not run the stock updater. No migration or installation replacement
 is performed.
 
-Cmd+Shift+V opens Clipboard History (configurable in Preferences). The menu bar
+Your configured Option+V opens Clipboard History (configurable in Preferences). The menu bar
 also opens it. Copying does not block or execute anything. Content-sensitive
 prompts can be disabled or limited by type in Clipboard Settings. Clipboard
 monitoring can be paused and application bundle IDs excluded there.
@@ -21,15 +21,22 @@ Local clipboard retention defaults to 500 unpinned entries / 250 MiB. Text is
 limited to 1 MiB; encoded images to 32 MiB and 40 megapixels. Pinned entries are
 exempt from automatic retention; pinned storage usage is shown in settings.
 Concealed and transient pasteboard markers are skipped. Ordinary copied text
-may contain secrets; use pause/exclusions when appropriate. Nothing is uploaded
-by the new clipboard/workflow subsystem. Existing macshot upload actions remain
-explicit operations.
+may contain secrets; use pause/exclusions when appropriate. QuickShot compiles out cloud/upload integrations and its sandbox has no network
+client entitlement. Image OCR uses Apple Vision on this Mac. Recognized text is
+stored in local sidecars, searched with history, and included in retention accounting.
+The history folder is excluded from macOS backups; QuickShot does not sync it.
 
 ## Screenshots and actions
 
-Copied content and committed captures appear in the shelf. Select an image and
-choose Edit & annotate to use the existing native screenshot editor, with the
-shelf beneath it. Editable reopening checks the saved payload against the selected
+Copied content and committed captures appear in a screen-width bottom shelf with
+larger screenshot cards. Filter All, Text, Scripts, JSON, Links, Images or Files,
+and search both copied text and recognized image text. OCR runs automatically
+in a serial background queue; it never changes your clipboard or opens an editor.
+Use Copy text to explicitly copy recognized text.
+
+Area/full-screen captures copy into local history without opening the editor or
+automatically saving to an external folder. Select an image and choose Open editor
+to use the native screenshot editor, with the shelf beneath it. Editable reopening checks the saved payload against the selected
 capture; an obsolete/missing editable record falls back to the flattened image.
 OCR and sensitive-text redaction operate on the displayed/derived image. Review
 redaction results before sharing: local pattern detection cannot identify every

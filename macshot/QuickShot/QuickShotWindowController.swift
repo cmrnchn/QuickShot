@@ -5,7 +5,7 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
     var discardDecision: (String) -> Bool = QSUI.canDiscard
     private let coordinator: QSCoordinator
     private let workspace = NSView()
-    private let status = QSUI.label("Stored on this Mac · Cmd+Shift+V")
+    private let status = QSUI.label("Stored on this Mac · ⌥V")
     private var displayedID: UUID?
     private var activeTextView: ScopedUndoTextView?
     private var activeOriginal = ""
@@ -68,7 +68,7 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
         var textSession: ScopedUndoTextView?
         if let data = item.imageData, let image = NSImage(data: data) {
             let imageView = QSPreviewImageView(); imageView.image = image; imageView.imageScaling = .scaleProportionallyUpOrDown; preview = imageView
-            actions.addArrangedSubview(QSButton("Edit & annotate") { [weak coordinator] in coordinator?.openImage(item) })
+            actions.addArrangedSubview(QSButton("Open editor") { [weak coordinator] in coordinator?.openImage(item) })
             for step in [QSWorkflowStep.ocr, .redact, .resize] { actions.addArrangedSubview(QSButton(step == .ocr ? "Extract text" : step == .redact ? "Redact" : "Resize") { [weak coordinator] in coordinator?.imageAction(step, item: item) }) }
         } else {
             let text = ScopedUndoTextView(); textSession = text; text.isRichText = false; text.allowsUndo = true; text.font = .monospacedSystemFont(ofSize: 13, weight: .regular); text.string = item.text ?? item.files.map(\.path).joined(separator: "\n")

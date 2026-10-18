@@ -32,6 +32,11 @@ actor QSClipboardStore {
                 guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_048_576, let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { return nil }
                 result.text = text
             }
+            if let name = result.ocrFile {
+                let url = directory.appendingPathComponent(name)
+                if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_048_576,
+                   let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) { result.ocrText = text }
+            }
             if let name = result.richFile {
                 let url = directory.appendingPathComponent(name)
                 guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_048_576, let data = try? Data(contentsOf: url) else { return nil }; result.richData = data
@@ -48,13 +53,23 @@ actor QSClipboardStore {
             if let captureID = item.captureID { proposed[i].captureID = captureID }
         } else { proposed.insert(item, at: 0) }
         proposed.sort { $0.date > $1.date }
+        return try publish(retained(proposed))
+    }
+    private func retained(_ proposed: [QSClipboardItem]) -> [QSClipboardItem] {
         var count = 0, bytes = 0
-        proposed = proposed.filter { value in
+        return proposed.filter { value in
             if value.pinned { return true }
             count += 1; bytes += value.byteCount
             return count <= maximumCount && bytes <= maximumBytes
         }
-        return try publish(proposed)
+    }
+    func setOCR(_ id: UUID, hash: String, text: String) throws -> [QSClipboardItem] {
+        _ = try load()
+        guard text.utf8.count <= 1_048_576 else { throw QSError.message("Recognized text exceeds the local OCR limit.") }
+        var proposed = items
+        guard let index = proposed.firstIndex(where: { $0.id == id && $0.hash == hash && $0.kind == .image }) else { return items }
+        proposed[index].ocrText = text
+        return try publish(retained(proposed))
     }
     func setPinned(_ id: UUID, _ value: Bool) throws -> [QSClipboardItem] {
         _ = try load(); var proposed = items
@@ -65,6 +80,9 @@ actor QSClipboardStore {
     func remove(_ id: UUID) throws -> [QSClipboardItem] { _ = try load(); return try publish(items.filter { $0.id != id }) }
     private func publish(_ proposed: [QSClipboardItem]) throws -> [QSClipboardItem] {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var localDirectory = directory
+        var backup = URLResourceValues(); backup.isExcludedFromBackup = true
+        try localDirectory.setResourceValues(backup)
         var metadata: [QSClipboardItem] = []
         for item in proposed {
             var entry = item
@@ -78,6 +96,11 @@ actor QSClipboardStore {
                 if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
                 entry.richFile = name; entry.richData = nil
             }
+            if let text = item.ocrText {
+                let name = item.id.uuidString + ".ocr.txt"
+                try Data(text.utf8).write(to: directory.appendingPathComponent(name), options: .atomic)
+                entry.ocrFile = name; entry.ocrText = nil
+            }
             metadata.append(entry)
             if let data = item.imageData, let name = item.imageFile {
                 let file = directory.appendingPathComponent(name)
@@ -88,7 +111,7 @@ actor QSClipboardStore {
         let obsolete = items.filter { old in !proposed.contains { $0.id == old.id } }
         items = proposed
         for old in obsolete {
-            for name in [old.imageFile, old.text != nil ? old.id.uuidString + ".txt" : nil, old.richData != nil ? old.id.uuidString + ".rtf" : nil].compactMap({ $0 }) { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
+            for name in [old.imageFile, old.text != nil ? old.id.uuidString + ".txt" : nil, old.richData != nil ? old.id.uuidString + ".rtf" : nil, old.ocrText != nil ? old.id.uuidString + ".ocr.txt" : nil].compactMap({ $0 }) { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
         }
         return items
     }

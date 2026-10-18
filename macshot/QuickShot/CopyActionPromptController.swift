@@ -13,7 +13,7 @@ final class QSCopyPromptController: NSObject {
         let open = QSButton("Open actions") { [weak self] in guard let self, let item = self.state?.item else { return }; self.coordinator?.select(item); self.coordinator?.showShelf(); self.close() }
         let save = QSButton("Save…") { [weak self] in guard let self, let item = self.state?.item else { return }; self.coordinator?.save(item); self.close() }
         let buttons = QSUI.stack([open, save], vertical: false)
-        if item.kind == .script { buttons.addArrangedSubview(QSButton("Review & Run") { [weak self] in guard let self, let item = self.state?.item else { return }; self.coordinator?.select(item); self.coordinator?.showShelf(); self.close() }) }
+        if item.kind == .script || item.kind == .image { buttons.addArrangedSubview(QSButton("Open editor") { [weak self] in guard let self, let item = self.state?.item else { return }; if self.coordinator?.select(item) == true { self.coordinator?.openSelectedEditor() }; self.close() }) }
         if let definition = coordinator?.workflows.first(where: { $0.inPrompt && ($0.input == item.kind || $0.input == .text && item.text != nil) }) {
             buttons.addArrangedSubview(QSButton("Workflow") { [weak self] in
                 guard let self, let item = self.state?.item else { return }

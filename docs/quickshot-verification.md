@@ -1,6 +1,6 @@
 # QuickShot local build verification
 
-Final verification on 2026-10-17. Branch: `codex/visual-shelf`.
+Baseline verification on 2026-10-17. Branch: `codex/visual-shelf`.
 
 The local Apple Silicon app is `build/QuickShot.app`. It is ad-hoc signed with the
 app sandbox entitlements and uses bundle ID `com.cameroncohen.QuickShot`.
@@ -121,3 +121,31 @@ was corrected to assert this, then commit a new revision during the simulated ha
 read and verify the old saved output is rejected. Its initial assertion failures
 are not claimed as a reproduced production defect. Restoration now checks both
 the committed revision and exact saved output path without another suspension.
+
+## 2026-10-18 history shelf update
+
+- Added a full visible-screen-width bottom shelf with 300 by 230 point cards,
+  type filters, recognized-text search and explicit Open editor / Copy text actions.
+- Image OCR is queued serially through on-device Apple Vision. Cancellation reaches
+  the in-flight Vision request; persisted OCR sidecars count toward retention.
+- QuickShot now compiles with OFFLINE, excludes the Google OAuth URL scheme,
+  and is signed with sandbox entitlements containing no network or iCloud access.
+  The history directory is excluded from macOS backups.
+- Automatic area/full-screen capture uses clipboard/local history and suppresses
+  the legacy automatic editor preference. Export and editor opening are explicit.
+- Visible thumbnails use a bounded cache instead of decoding every history image.
+
+Validation: 863 normal and 830 offline tests passed with zero failures/skips;
+4 focused core tests passed, including OCR persistence, stale result rejection,
+filtering, layout and cancellation before recognition. The final QuickShot Release
+build, stock normal/offline Release builds, and deep/strict signature verification
+passed. The isolated native probe
+passed in light/dark appearance, including full-width geometry, automatic OCR,
+no automatic editor, screenshot editor, scripts/workflows and persistence.
+The probe uses generated fixtures and does not read the system clipboard.
+
+Updated /Applications/QuickShot.app and build/QuickShot.app, preserving application
+preferences and history. Rollback bundles: build/app-rollback/20261018-120515/.
+Verified the installed app process and live categorized Clipboard History panel.
+macOS showed a Screen Recording reminder after the update; actual capture and
+Accessibility paste permission remain user-controlled and were not bypassed.

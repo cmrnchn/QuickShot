@@ -38,7 +38,7 @@ nonisolated enum QSTransforms {
         return png
     }
     static func recognize(_ data: Data) throws -> String {
-        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate
+        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesCPUOnly = true
         try VNImageRequestHandler(data: data).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
@@ -47,7 +47,7 @@ nonisolated enum QSTransforms {
         return try categories.contains { try NSRegularExpression(pattern: $0.pattern).firstMatch(in: text, range: range) != nil }
     }
     static func redact(_ data: Data, categories: [QSRedactionCategory] = QSRedactionCategory.allCases) throws -> Data {
-        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate
+        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesCPUOnly = true
         try VNImageRequestHandler(data: data).perform([request])
         guard let rep = NSBitmapImageRep(data: data), let cg = rep.cgImage,
               let ctx = CGContext(data: nil, width: rep.pixelsWide, height: rep.pixelsHigh, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw QSError.message("Cannot redact image.") }

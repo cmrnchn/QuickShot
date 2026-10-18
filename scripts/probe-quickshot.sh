@@ -8,7 +8,7 @@ mkdir -p "$probe_output"
 probe_app="$probe_output/QuickShot Probe.app"
 ditto "$app" "$probe_app"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.cameroncohen.QuickShot.probe' "$probe_app/Contents/Info.plist"
-codesign --force --sign - --entitlements macshot/macshot.entitlements "$probe_app"
+codesign --force --sign - --entitlements Configuration/QuickShot.entitlements "$probe_app"
 QS_PROBE_RUN_ID="$(uuidgen)" "$probe_app/Contents/MacOS/QuickShot" --quickshot-probe > "$probe_output/probe.log" 2>&1
 result_path=$(sed -n 's/^QS_PROBE_RESULT=//p' "$probe_output/probe.log" | tail -n 1)
 [[ -n "$result_path" && -f "$result_path" ]] || { cat "$probe_output/probe.log"; exit 1; }

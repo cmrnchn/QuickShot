@@ -338,6 +338,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         #if QUICKSHOT
         // QuickShot: start the local clipboard subsystem after menus/hotkeys.
         QSCoordinator.shared.start()
+        QSCoordinator.shared.showShelf()
         #endif
         // Pre-warm CoreAudio so the first capture sound doesn't stall ~1s.
         if let sound = Self.captureSound {
@@ -514,9 +515,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         }
         // Only open settings if no windows are visible (e.g. pure menu-bar state).
         // If editor/video editor is already open, just bring the app to the front.
-        if !flag {
-            openSettings()
-        }
+        #if QUICKSHOT
+        QSCoordinator.shared.showShelf()
+        #else
+        if !flag { openSettings() }
+        #endif
         return false
     }
 
@@ -1117,6 +1120,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
 
     // MARK: - Capture
 
+    private static var opensEditorOnlyExplicitly: Bool {
+        #if QUICKSHOT
+        return true
+        #else
+        return false
+        #endif
+    }
+
     @objc private func captureScreen() {
         beginCaptureArea(fromMenu: true)
     }
@@ -1126,6 +1137,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     private func beginCaptureArea(fromMenu: Bool) {
+        #if QUICKSHOT
+        guard canStartCapture else { return }
+        pendingQuickCaptureMode = true
+        #endif
         startCapture(fromMenu: fromMenu)
     }
 
@@ -1607,6 +1622,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             if (applyFullScreen || applyFullScreenRecord) && isMouseScreen {
                 measureCaptureTiming("apply full screen selection") {
                     controller.applyFullScreenSelection()
+                    #if QUICKSHOT
+                    if applyFullScreen && !applyFullScreenRecord {
+                        DispatchQueue.main.async { [weak self, weak controller] in
+                            guard let self, self.isCapturing else { return }
+                            controller?.overlayViewDidRequestQuickSave()
+                        }
+                    }
+                    #endif
                 }
             }
             if applyFullScreenRecord && isMouseScreen {
@@ -2583,7 +2606,7 @@ extension AppDelegate: OverlayWindowControllerDelegate {
             }
 
             // "Also open in Editor" preference — open with history entry ID so Done saves back
-            if UserDefaults.standard.bool(forKey: "quickCaptureOpenEditor") {
+            if !Self.opensEditorOnlyExplicitly && UserDefaults.standard.bool(forKey: "quickCaptureOpenEditor") {
                 if let data = annotationData {
                     DetachedEditorWindowController.open(
                         image: data.rawImage,
@@ -3461,7 +3484,7 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         playCopySound()
         showFloatingThumbnail(image: image)
 
-        if UserDefaults.standard.bool(forKey: "quickCaptureOpenEditor") {
+        if !Self.opensEditorOnlyExplicitly && UserDefaults.standard.bool(forKey: "quickCaptureOpenEditor") {
             DetachedEditorWindowController.open(image: image, historyEntryID: entryID, disableBeautify: true)
         }
     }

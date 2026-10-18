@@ -756,11 +756,17 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         quickModePopup.target = self
         quickModePopup.action = #selector(quickModeChanged(_:))
 
+        #if QUICKSHOT
+        stack.addArrangedSubview(QSUI.label("Captures go to local history and the clipboard. Use Save or Open editor explicitly.", size: 12))
+        #else
         stack.addArrangedSubview(labeledRow(L("Enter / Quick Capture:"), controls: [quickModePopup]))
+        #endif
         stack.setCustomSpacing(6, after: stack.arrangedSubviews.last!)
 
         quickCaptureOpenEditorCheckbox = NSButton(checkboxWithTitle: L("Also open in Editor"), target: self, action: #selector(quickCaptureOpenEditorChanged(_:)))
+        #if !QUICKSHOT
         stack.addArrangedSubview(indented(quickCaptureOpenEditorCheckbox))
+        #endif
         stack.setCustomSpacing(6, after: stack.arrangedSubviews.last!)
 
         closeEditorAfterCopyCheckbox = NSButton(checkboxWithTitle: L("Close editor after copying"), target: self, action: #selector(closeEditorAfterCopyChanged(_:)))

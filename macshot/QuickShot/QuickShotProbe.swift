@@ -7,6 +7,7 @@ import Cocoa
 final class QSProbeDelegate: NSObject, NSApplicationDelegate {
     private var coordinator: QSCoordinator?
     private var controller: QSWindowController?
+    private var historyController: QSHistoryShelfController?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         Task { @MainActor in
@@ -23,6 +24,17 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                 let json = try QSClipboardItem(text: "{\"history\":\"local\",\"copyPrompt\":true}", source: "Generated fixture")
                 for item in [json, text, script, png] { _ = try await c.store.insert(item) }
                 c.items = try await c.store.load(); c.selected = png
+                let history = QSHistoryShelfController(coordinator: c); historyController = history
+                c.scheduleOCR()
+                while c.hasPendingWork { try await Task.sleep(nanoseconds: 20_000_000) }
+                guard c.items.first(where: { $0.id == png.id })?.ocrText?.contains("alex@example.com") == true else { throw QSError.message("Automatic on-device OCR was not attached to the image.") }
+                for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                    history.window?.appearance = NSAppearance(named: appearance); history.present()
+                    try snapshot(history.window, root.appendingPathComponent("wide-history-\(appearance.rawValue).png"))
+                    guard abs((history.window?.frame.width ?? 0) - NSScreen.preferredVisibleFrame.width) < 1 else { throw QSError.message("History is not screen width: actual \(history.window?.frame.width ?? 0), expected \(NSScreen.preferredVisibleFrame.width).") }
+                }
+                guard !NSApp.windows.contains(where: { $0.isVisible && $0.title.contains("Editor") }) else { throw QSError.message("Selecting history opened an editor automatically.") }
+                history.window?.orderOut(nil)
                 let w = QSWindowController(coordinator: c); controller = w
                 if ProcessInfo.processInfo.environment["QS_PROBE_MINIMUM"] == "1", let window = w.window { window.setFrame(NSRect(origin: window.frame.origin, size: window.minSize), display: false) }
                 w.showWindow(nil); w.window?.makeKeyAndOrderFront(nil)
@@ -65,7 +77,7 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                 guard !recognized.contains("alex@example.com") else { throw QSError.message("Redacted text leaked into OCR.") }
                 var categoryWorkflow = QSWorkflow(name: "SSN only", input: .image, steps: [.redact, .copy]); categoryWorkflow.redactionCategories = [.ssn]
                 let categoryResult = try await QSWorkflowRunner.run(categoryWorkflow, item: png) { _, current in current }
-                guard let categoryImage = categoryResult.imageData, try QSTransforms.recognize(categoryImage).contains("alex@example.com") else { throw QSError.message("Workflow did not respect selected redaction categories.") }
+                guard let categoryImage = categoryResult.imageData, try QSTransforms.recognize(categoryImage).contains("alex@example.com") else { throw QSError.message("Workflow did not respect selected redaction categories, full-width categorized history and automatic on-device OCR without auto editor.") }
                 let preview = try await QSWorkflowExecutor.preview(QSWorkflow.presets[2], item: json)
                 guard preview.text?.contains("history") == true else { throw QSError.message("JSON preview failed.") }
                 let restored = try await QSClipboardStore(directory: root.appendingPathComponent("store/Clipboard")).load()
@@ -75,7 +87,7 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                     DetachedEditorWindowController.open(image: native, annotations: [mark], disableBeautify: true)
                     if let editor = NSApp.windows.first(where: { $0.title.contains("Editor") }) { try snapshot(editor, root.appendingPathComponent("screenshot-editor.png")) }
                 }
-                try Data("PASS: native shelf, script/workflow workspaces, light/dark snapshots, generated screenshot editor, real OCR/redaction, JSON preview, relaunch persistence, edited text-to-script transfer, Keep editing navigation, workflow draft protection, duplicate prompt identity, selected redaction categories. No system clipboard writes, real scripts, uploads or capture permissions used.\n".utf8).write(to: root.appendingPathComponent("result.txt"), options: .atomic)
+                try Data("PASS: native shelf, script/workflow workspaces, light/dark snapshots, generated screenshot editor, real OCR/redaction, JSON preview, relaunch persistence, edited text-to-script transfer, Keep editing navigation, workflow draft protection, duplicate prompt identity, selected redaction categories, full-width categorized history and automatic on-device OCR without auto editor. No system clipboard writes, real scripts, uploads or capture permissions used.\n".utf8).write(to: root.appendingPathComponent("result.txt"), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
                 NSLog("QuickShot probe failed: %@", error.localizedDescription)

@@ -38,10 +38,15 @@ enum QuickCaptureMode: Int, CaseIterable {
     static let userDefaultsKey = "quickCaptureMode"
 
     static var current: QuickCaptureMode {
+        #if QUICKSHOT
+        // Automatic capture stays in local history and the clipboard. Export is explicit.
+        return .copyImage
+        #else
         guard let rawValue = UserDefaults.standard.object(forKey: userDefaultsKey) as? Int else {
             return .copyImage
         }
         return QuickCaptureMode(rawValue: rawValue) ?? .copyImage
+        #endif
     }
 
     static let settingsOrder: [QuickCaptureMode] = [
