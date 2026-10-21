@@ -17,6 +17,7 @@ final class QSCoordinator: NSObject {
     private var queuedClipboardBytes = 0
     var hasPendingWork: Bool { pendingWrites > 0 || workflowTask != nil }
     private var shelfWindow: QSWindowController?
+    private var settingsWindow: QSClipboardSettingsController?
     private let prompt = QSCopyPromptController()
     private var imageTask: Task<Void, Never>?
     private var workflowTask: Task<Void, Never>?
@@ -225,18 +226,138 @@ extension QSCoordinator {
         guard p.runModal() == .OK, let url = p.url else { throw CancellationError() }; return url
     }
     func showSettings() {
-        let a = NSAlert(); a.messageText = "Clipboard settings"
-        let pause = NSButton(checkboxWithTitle: "Pause clipboard monitoring", target: nil, action: nil); pause.state = monitor.paused ? .on : .off
-        let prompts = NSButton(checkboxWithTitle: "Show copy prompts", target: nil, action: nil); prompts.state = UserDefaults.standard.bool(forKey: "qsPromptsDisabled") ? .off : .on
-        let types = NSTextField(string: (UserDefaults.standard.stringArray(forKey: "qsPromptTypes") ?? ["script", "image", "json", "url"]).joined(separator: ","))
-        let excluded = NSTextField(string: monitor.excludedApps.sorted().joined(separator: ","))
-        let bytes = items.filter(\.pinned).reduce(0) { $0 + $1.byteCount }
-        let stack = QSUI.stack([pause, prompts, QSUI.field("Prompt content types (comma separated)", types), QSUI.field("Excluded application bundle IDs (comma separated)", excluded), QSUI.label("Pinned storage: \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))\nConfigure Clipboard History shortcut in the app’s Preferences → General hotkeys.", size: 12)])
-        stack.frame = NSRect(x: 0, y: 0, width: 460, height: 240); a.accessoryView = stack; a.addButton(withTitle: "Save"); a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn {
-            monitor.paused = pause.state == .on; monitor.excludedApps = Set(excluded.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
-            UserDefaults.standard.set(monitor.paused, forKey: "qsPaused"); UserDefaults.standard.set(Array(monitor.excludedApps), forKey: "qsExcludedApps"); UserDefaults.standard.set(prompts.state != .on, forKey: "qsPromptsDisabled"); UserDefaults.standard.set(types.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }, forKey: "qsPromptTypes")
+        if settingsWindow == nil {
+            settingsWindow = QSClipboardSettingsController(coordinator: self)
         }
+        settingsWindow?.showWindow(nil)
+        settingsWindow?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+@MainActor
+private final class QSClipboardSettingsController: NSWindowController, NSWindowDelegate {
+    private weak var coordinator: QSCoordinator?
+    private let pause = NSButton(checkboxWithTitle: "Keep clipboard history paused", target: nil, action: nil)
+    private let prompts = NSButton(checkboxWithTitle: "Show copy prompt", target: nil, action: nil)
+    private var typeButtons: [QSKind: NSButton] = [:]
+    private let excluded = NSTextField()
+    private let storage = QSUI.label("", size: 12)
+
+    init(coordinator: QSCoordinator) {
+        self.coordinator = coordinator
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
+                              styleMask: [.titled, .closable],
+                              backing: .buffered,
+                              defer: false)
+        window.title = "QuickShot Settings · Clipboard"
+        window.isReleasedWhenClosed = false
+        super.init(window: window)
+        window.delegate = self
+        window.center()
+        build()
+        load()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func build() {
+        guard let content = window?.contentView else { return }
+        content.wantsLayer = true
+        content.layer?.backgroundColor = QuickShotTheme.main.cgColor
+
+        let title = QSUI.label("Clipboard", size: 22, bold: true)
+        title.textColor = QuickShotTheme.primaryText
+        let subtitle = QSUI.label("Control local history, copy prompts and excluded apps.", size: 13)
+
+        let historyCard = card([
+            pause,
+            storage
+        ])
+
+        prompts.state = .on
+        let promptStack = NSStackView()
+        promptStack.orientation = .horizontal
+        promptStack.spacing = 8
+        for kind in [QSKind.image, .script, .json, .url, .text] {
+            let button = NSButton(checkboxWithTitle: kind.rawValue.capitalized, target: nil, action: nil)
+            button.font = QuickShotTheme.Font.body
+            button.contentTintColor = QuickShotTheme.accent
+            typeButtons[kind] = button
+            promptStack.addArrangedSubview(button)
+        }
+        let promptCard = card([
+            prompts,
+            QSUI.label("Prompt for", size: 12, bold: true),
+            promptStack
+        ])
+
+        excluded.placeholderString = "com.example.App, com.apple.Terminal"
+        excluded.font = QuickShotTheme.Font.body
+        excluded.textColor = QuickShotTheme.primaryText
+        excluded.backgroundColor = QuickShotTheme.composer
+        excluded.isBezeled = true
+        let excludedCard = card([
+            QSUI.label("Excluded application bundle IDs", size: 12, bold: true),
+            excluded
+        ])
+
+        let save = QSButton("Save", symbol: "checkmark") { [weak self] in self?.save() }
+        QuickShotTheme.stylePrimaryButton(save)
+        let close = QSButton("Cancel") { [weak self] in self?.window?.close() }
+        let footer = NSStackView(views: [NSView(), close, save])
+        footer.orientation = .horizontal
+        footer.spacing = 8
+        footer.alignment = .centerY
+
+        let stack = NSStackView(views: [title, subtitle, historyCard, promptCard, excludedCard, footer])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 14
+        stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 20, right: 24)
+        for view in stack.arrangedSubviews { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        QSUI.pin(stack, to: content)
+    }
+
+    private func card(_ views: [NSView]) -> NSView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        let box = NSView()
+        box.wantsLayer = true
+        QuickShotTheme.configureCardLayer(box.layer)
+        QSUI.pin(stack, to: box)
+        return box
+    }
+
+    private func load() {
+        guard let coordinator else { return }
+        pause.state = coordinator.monitor.paused ? .on : .off
+        prompts.state = UserDefaults.standard.bool(forKey: "qsPromptsDisabled") ? .off : .on
+        let selected = Set(UserDefaults.standard.stringArray(forKey: "qsPromptTypes") ?? ["script", "image", "json", "url"])
+        for (kind, button) in typeButtons {
+            button.state = selected.contains(kind.rawValue) ? .on : .off
+        }
+        excluded.stringValue = coordinator.monitor.excludedApps.sorted().joined(separator: ", ")
+        let bytes = coordinator.items.filter(\.pinned).reduce(0) { $0 + $1.byteCount }
+        storage.stringValue = "Pinned storage: \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
+    }
+
+    private func save() {
+        guard let coordinator else { return }
+        coordinator.monitor.paused = pause.state == .on
+        coordinator.monitor.excludedApps = Set(excluded.stringValue.split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty })
+        let types = typeButtons.compactMap { kind, button in button.state == .on ? kind.rawValue : nil }
+        UserDefaults.standard.set(coordinator.monitor.paused, forKey: "qsPaused")
+        UserDefaults.standard.set(Array(coordinator.monitor.excludedApps), forKey: "qsExcludedApps")
+        UserDefaults.standard.set(prompts.state != .on, forKey: "qsPromptsDisabled")
+        UserDefaults.standard.set(types, forKey: "qsPromptTypes")
+        coordinator.onStatus?("Clipboard settings saved")
+        window?.close()
     }
 }
 

@@ -1734,7 +1734,7 @@ class OverlayView: NSView {
                     image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1.0)
                 }
                 if !selectionOutsideShadowDisabled {
-                    NSColor.black.withAlphaComponent(0.45).setFill()
+                    QuickShotTheme.overlayDim.setFill()
                     NSBezierPath(rect: bounds).fill()
                 }
             } else {
@@ -3104,8 +3104,12 @@ class OverlayView: NSView {
 
     private func drawResizeHandles() {
         for (_, rect) in allHandleRects() {
-            ToolbarLayout.handleColor.setFill()
+            NSColor.white.setFill()
             NSBezierPath(ovalIn: rect).fill()
+            ToolbarLayout.handleColor.setStroke()
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            ring.lineWidth = 2
+            ring.stroke()
         }
     }
     /// Compare two colors by RGB components (ignoring minor floating point differences)    /// Convert NSColor to hex string like "FF3B30"
@@ -3167,7 +3171,7 @@ class OverlayView: NSView {
             if let image = screenshotImage {
                 image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1.0)
             }
-            NSColor.black.withAlphaComponent(0.45).setFill()
+            QuickShotTheme.overlayDim.setFill()
             NSBezierPath(rect: expandedRect).fill()
             context.cgContext.restoreGState()
         }
@@ -4695,8 +4699,8 @@ class OverlayView: NSView {
             connPath.line(to: NSPoint(x: handleX, y: handleY))
             connPath.stroke()
 
-            // Dark fill (same as delete/edit)
-            NSColor(white: 0.12, alpha: 0.94).setFill()
+            // Dawn composer fill (same as delete/edit)
+            ToolbarLayout.bgColor.setFill()
             NSBezierPath(ovalIn: rotRect).fill()
             // Accent border
             ToolbarLayout.accentColor.withAlphaComponent(0.9).setStroke()
@@ -4712,7 +4716,7 @@ class OverlayView: NSView {
             {
                 let tinted = NSImage(size: img.size, flipped: false) { rect in
                     img.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-                    NSColor.white.setFill()
+                    ToolbarLayout.iconColor.setFill()
                     rect.fill(using: .sourceAtop)
                     return true
                 }
@@ -4759,8 +4763,7 @@ class OverlayView: NSView {
                 x: padded.maxX + 4, y: padded.maxY - btnSize * 2 - 4, width: btnSize,
                 height: btnSize)
             annotationEditButtonRect = editRect
-            // Dark fill (same as delete)
-            NSColor(white: 0.12, alpha: 0.94).setFill()
+            ToolbarLayout.bgColor.setFill()
             NSBezierPath(ovalIn: editRect).fill()
             // Accent border
             ToolbarLayout.accentColor.withAlphaComponent(0.9).setStroke()
@@ -4774,7 +4777,7 @@ class OverlayView: NSView {
             {
                 let tinted = NSImage(size: img.size, flipped: false) { rect in
                     img.draw(in: rect)
-                    NSColor.white.setFill()
+                    ToolbarLayout.iconColor.setFill()
                     rect.fill(using: .sourceAtop)
                     return true
                 }
@@ -4998,11 +5001,10 @@ class OverlayView: NSView {
 
     /// Draw a single-annotation delete circle — dark fill, red border, red xmark icon.
     private func drawDeleteCircle(in rect: NSRect) {
-        // Dark fill
-        NSColor(white: 0.12, alpha: 0.94).setFill()
+        ToolbarLayout.bgColor.setFill()
         NSBezierPath(ovalIn: rect).fill()
         // Red border
-        let borderColor = NSColor(red: 0.9, green: 0.3, blue: 0.3, alpha: 0.9)
+        let borderColor = QuickShotTheme.love
         borderColor.setStroke()
         let border = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
         border.lineWidth = 1.5
@@ -5013,7 +5015,7 @@ class OverlayView: NSView {
             .withSymbolConfiguration(iconCfg) {
             let tinted = NSImage(size: xImg.size, flipped: false) { r in
                 xImg.draw(in: r)
-                NSColor(red: 1.0, green: 0.4, blue: 0.4, alpha: 1.0).setFill()
+                QuickShotTheme.love.setFill()
                 r.fill(using: .sourceAtop)
                 return true
             }
@@ -5042,7 +5044,7 @@ class OverlayView: NSView {
         let label = L("Delete") + " \(count)"
         let labelAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.white,
+            .foregroundColor: QuickShotTheme.primaryText,
         ]
         let labelSize = (label as NSString).size(withAttributes: labelAttrs)
 
@@ -5058,10 +5060,9 @@ class OverlayView: NSView {
         let pillRect = NSRect(x: pillX, y: pillY, width: pillW, height: pillH)
         multiSelectDeleteButtonRect = pillRect
 
-        // Dark background pill
-        NSColor(white: 0.12, alpha: 0.94).setFill()
+        ToolbarLayout.bgColor.setFill()
         NSBezierPath(roundedRect: pillRect, xRadius: pillH / 2, yRadius: pillH / 2).fill()
-        NSColor.white.withAlphaComponent(0.08).setStroke()
+        ToolbarLayout.borderColor.setStroke()
         let borderPath = NSBezierPath(roundedRect: pillRect.insetBy(dx: 0.5, dy: 0.5),
                                        xRadius: pillH / 2, yRadius: pillH / 2)
         borderPath.lineWidth = 0.5
@@ -5134,7 +5135,7 @@ class OverlayView: NSView {
         )
         if showBeautifyInOptionsRow {
             for i in bottomButtons.indices {
-                if case .tool = bottomButtons[i].action {
+                if case .tool(_) = bottomButtons[i].action {
                     bottomButtons[i].isSelected = false
                 } else if case .beautify = bottomButtons[i].action {
                     bottomButtons[i].isSelected = true
@@ -5267,10 +5268,12 @@ class OverlayView: NSView {
 
         if isEditorMode {
             let cb = chromeParentView?.bounds ?? bounds
-            bottomStrip.frame.origin = NSPoint(x: cb.midX - bottomSize.width / 2, y: 20)
+            bottomStrip.frame.origin = NSPoint(x: cb.midX - bottomSize.width / 2, y: 36)
             bottomStrip.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+            let topBarHeight: CGFloat = 52
             rightStrip.frame.origin = NSPoint(
-                x: cb.maxX - rightSize.width - 20, y: cb.maxY - rightSize.height - 36)
+                x: cb.maxX - rightSize.width - 20,
+                y: cb.maxY - topBarHeight - 20 - rightSize.height)
             rightStrip.autoresizingMask = [.minXMargin, .minYMargin]
         } else {
             let optRowH: CGFloat = 38  // options row height + gap
@@ -5571,8 +5574,12 @@ class OverlayView: NSView {
 
     private func drawRemoteResizeHandles() {
         for (_, rect) in handleRectsForRect(remoteSelectionRect) {
-            ToolbarLayout.handleColor.setFill()
+            NSColor.white.setFill()
             NSBezierPath(ovalIn: rect).fill()
+            ToolbarLayout.handleColor.setStroke()
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            ring.lineWidth = 2
+            ring.stroke()
         }
     }
 

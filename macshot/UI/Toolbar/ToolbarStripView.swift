@@ -26,6 +26,7 @@ class ToolbarStripView: NSView {
 
     private let padding: CGFloat = 4
     private let spacing: CGFloat = 2
+    private let groupSpacing: CGFloat = 12
 
     init(orientation: Orientation) {
         self.orientation = orientation
@@ -111,12 +112,17 @@ class ToolbarStripView: NSView {
 
         switch orientation {
         case .horizontal:
-            let w = count * btnSize + max(0, count - 1) * spacing + padding * 2
+            let extra = CGFloat(groupBreaks().count) * groupSpacing
+            let w = count * btnSize + max(0, count - 1) * spacing + extra + padding * 2
             let h = btnSize + padding * 2
             frame.size = NSSize(width: w, height: h)
             // Left-align buttons
+            let breaks = Set(groupBreaks())
+            var x = padding
             for (i, bv) in buttonViews.enumerated() {
-                bv.frame.origin = NSPoint(x: padding + CGFloat(i) * (btnSize + spacing), y: padding)
+                bv.frame.origin = NSPoint(x: x, y: padding)
+                x += btnSize + spacing
+                if breaks.contains(i) { x += groupSpacing }
             }
         case .vertical:
             let w = btnSize + padding * 2
@@ -131,7 +137,49 @@ class ToolbarStripView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         ToolbarLayout.bgColor.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        NSBezierPath(roundedRect: bounds, xRadius: QuickShotTheme.Radius.composer, yRadius: QuickShotTheme.Radius.composer).fill()
+        ToolbarLayout.borderColor.setStroke()
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                                  xRadius: QuickShotTheme.Radius.composer,
+                                  yRadius: QuickShotTheme.Radius.composer)
+        border.lineWidth = 1
+        border.stroke()
+
+        guard orientation == .horizontal else { return }
+        let breaks = groupBreaks()
+        for index in breaks where buttonViews.indices.contains(index) {
+            let button = buttonViews[index]
+            let nextX = button.frame.maxX + spacing + groupSpacing / 2
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: nextX, y: bounds.minY + 10))
+            path.line(to: NSPoint(x: nextX, y: bounds.maxY - 10))
+            ToolbarLayout.borderColor.setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        }
+    }
+
+    private func groupBreaks() -> [Int] {
+        guard orientation == .horizontal, !buttonViews.isEmpty else { return [] }
+        var breaks: [Int] = []
+        for index in buttonViews.indices.dropLast() {
+            let current = buttonViews[index].action
+            let next = buttonViews[index + 1].action
+            if isGroupBreak(after: current, before: next) {
+                breaks.append(index)
+            }
+        }
+        return breaks
+    }
+
+    private func isGroupBreak(after current: ToolbarButtonAction, before next: ToolbarButtonAction) -> Bool {
+        switch (current, next) {
+        case (.tool(_), .color), (.color, .undo), (.redo, .invertColors), (.redo, .effects),
+             (.redo, .beautify), (.redo, .removeBackground):
+            return true
+        default:
+            return false
+        }
     }
 
     // Consume clicks on gaps between buttons so they don't fall through to OverlayView.

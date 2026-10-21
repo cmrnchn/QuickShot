@@ -97,10 +97,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     private var recordingFilenameTemplatePreview: NSTextField!
     private var autoUpdateCheckbox: NSButton!
     private var betaUpdateCheckbox: NSButton!
-    private var accentColorWell: NSColorWell!
-    private var iconColorWell: NSColorWell!
-    private var bgColorWell: NSColorWell!
-    private var themePresetPopup: NSPopUpButton!
+    private var accentColorWell: NSColorWell?
+    private var iconColorWell: NSColorWell?
+    private var bgColorWell: NSColorWell?
+    private var themePresetPopup: NSPopUpButton?
     private var quickModePopup: NSPopUpButton!
     private var quickCaptureOpenEditorCheckbox: NSButton!
     private var closeEditorAfterCopyCheckbox: NSButton!
@@ -178,6 +178,8 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
 
     private func setupUI() {
         guard let window = window, let cv = window.contentView else { return }
+        cv.wantsLayer = true
+        cv.layer?.backgroundColor = QuickShotTheme.main.cgColor
 
         // Toolbar (preference style — icon + label, Shottr-like)
         let toolbar = NSToolbar(identifier: "SettingsToolbar")
@@ -394,6 +396,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     private func finalizeSettingsStack(scroll: NSScrollView, stack: NSStackView) {
         let clipView = scroll.contentView
         scroll.documentView = stack
+        applyDawnSettingsStyle(to: stack)
 
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: clipView.topAnchor),
@@ -401,6 +404,23 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
             stack.trailingAnchor.constraint(equalTo: clipView.trailingAnchor),
             // no bottom constraint — stack grows to fit content, scroll handles overflow
         ])
+    }
+
+    private func applyDawnSettingsStyle(to view: NSView) {
+        if let label = view as? NSTextField, !label.isEditable {
+            label.textColor = (label.font?.pointSize ?? 13) <= 11.5 ? QuickShotTheme.secondaryText : QuickShotTheme.primaryText
+        } else if let button = view as? NSButton {
+            button.contentTintColor = QuickShotTheme.primaryText
+        } else if let popup = view as? NSPopUpButton {
+            popup.contentTintColor = QuickShotTheme.primaryText
+        } else if let slider = view as? NSSlider {
+            slider.trackFillColor = QuickShotTheme.accent
+        } else if let segmented = view as? NSSegmentedControl {
+            segmented.selectedSegmentBezelColor = QuickShotTheme.accentTint
+        }
+        for child in view.subviews {
+            applyDawnSettingsStyle(to: child)
+        }
     }
 
     private func makeGeneralTabView() -> NSView {
@@ -521,46 +541,16 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.addArrangedSubview(sectionHeader(L("Appearance")))
         stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
 
-        // Theme preset dropdown
-        themePresetPopup = NSPopUpButton()
-        for preset in ThemePreset.all {
-            themePresetPopup.addItem(withTitle: L(preset.name))
-        }
-        themePresetPopup.addItem(withTitle: L("Custom"))
-        themePresetPopup.target = self
-        themePresetPopup.action = #selector(themePresetChanged(_:))
-        stack.addArrangedSubview(indented(labeledRow(L("Theme:"), controls: [themePresetPopup])))
-        stack.setCustomSpacing(12, after: stack.arrangedSubviews.last!)
-
-        // Three color wells in a single row with labels underneath
-        accentColorWell = NSColorWell(frame: NSRect(x: 0, y: 0, width: 44, height: 32))
-        accentColorWell.color = ToolbarLayout.accentColor
-        accentColorWell.target = self
-        accentColorWell.action = #selector(accentColorChanged(_:))
-
-        iconColorWell = NSColorWell(frame: NSRect(x: 0, y: 0, width: 44, height: 32))
-        iconColorWell.color = ToolbarLayout.iconColor
-        iconColorWell.target = self
-        iconColorWell.action = #selector(iconColorChanged(_:))
-
-        bgColorWell = NSColorWell(frame: NSRect(x: 0, y: 0, width: 44, height: 32))
-        bgColorWell.color = ToolbarLayout.bgColor
-        bgColorWell.target = self
-        bgColorWell.action = #selector(bgColorChanged(_:))
-
-        let accentCol = makeColorColumn(well: accentColorWell, caption: L("Accent"))
-        let iconCol   = makeColorColumn(well: iconColorWell,   caption: L("Icon"))
-        let bgCol     = makeColorColumn(well: bgColorWell,     caption: L("Background"))
-
-        let colorsRow = NSStackView(views: [accentCol, iconCol, bgCol])
-        colorsRow.orientation = .horizontal
-        colorsRow.alignment = .top
-        colorsRow.spacing = 20
-        stack.addArrangedSubview(indented(colorsRow))
+        let themeSummary = NSTextField(wrappingLabelWithString: L("Rosé Pine Dawn with Pine accent is the only QuickShot theme. The editor, HUD, shelf, popovers and settings share this light palette."))
+        themeSummary.font = QuickShotTheme.Font.body
+        themeSummary.textColor = QuickShotTheme.secondaryText
+        stack.addArrangedSubview(indented(settingsCard([
+            colorSwatchRow(label: L("Surface"), color: QuickShotTheme.main, value: "#fffaf3"),
+            colorSwatchRow(label: L("Sidebar"), color: QuickShotTheme.sidebar, value: "#faf4ed"),
+            colorSwatchRow(label: L("Accent"), color: QuickShotTheme.accent, value: "#286983"),
+            themeSummary
+        ])))
         stack.setCustomSpacing(20, after: stack.arrangedSubviews.last!)
-
-        // Sync preset popup to current colors
-        updateThemePresetSelection()
 
         // ── Settings Backup ──────────────────────────────────
         stack.setCustomSpacing(20, after: stack.arrangedSubviews.last!)
@@ -1106,10 +1096,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
         box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.5).cgColor
-        box.layer?.cornerRadius = 6
+        box.layer?.backgroundColor = QuickShotTheme.composer.cgColor
+        box.layer?.cornerRadius = QuickShotTheme.Radius.group
         box.layer?.borderWidth = 1
-        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        box.layer?.borderColor = QuickShotTheme.controlLine.cgColor
         box.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
 
         let rows = NSStackView()
@@ -1227,6 +1217,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
+        scroll.backgroundColor = QuickShotTheme.main
         scroll.autoresizingMask = [.width, .height]
 
         let stack = NSStackView()
@@ -2402,10 +2393,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
         box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.5).cgColor
-        box.layer?.cornerRadius = 6
+        box.layer?.backgroundColor = QuickShotTheme.composer.cgColor
+        box.layer?.cornerRadius = QuickShotTheme.Radius.group
         box.layer?.borderWidth = 0.5
-        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        box.layer?.borderColor = QuickShotTheme.controlLine.cgColor
 
         let inner = NSStackView()
         inner.orientation = .vertical
@@ -2478,8 +2469,8 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
 
     private func sectionHeader(_ text: String) -> NSTextField {
         let lbl = NSTextField(labelWithString: text.uppercased())
-        lbl.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
-        lbl.textColor = .secondaryLabelColor
+        lbl.font = QuickShotTheme.Font.metaBold
+        lbl.textColor = QuickShotTheme.secondaryText
         return lbl
     }
 
@@ -2494,6 +2485,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     private func labeledRow(_ labelText: String, controls: [NSView]) -> NSView {
         let lbl = NSTextField(labelWithString: labelText)
         lbl.font = NSFont.systemFont(ofSize: 13)
+        lbl.textColor = QuickShotTheme.secondaryText
         lbl.alignment = .right
         lbl.translatesAutoresizingMaskIntoConstraints = false
         lbl.widthAnchor.constraint(equalToConstant: Self.labelColumnWidth).isActive = true
@@ -2521,6 +2513,53 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         return row
     }
 
+    private func settingsCard(_ views: [NSView]) -> NSView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+
+        let box = NSView()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.wantsLayer = true
+        QuickShotTheme.configureCardLayer(box.layer)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: box.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        return box
+    }
+
+    private func colorSwatchRow(label: String, color: NSColor, value: String) -> NSView {
+        let swatch = NSView()
+        swatch.wantsLayer = true
+        swatch.layer?.backgroundColor = color.cgColor
+        swatch.layer?.cornerRadius = 7
+        swatch.layer?.borderWidth = 1
+        swatch.layer?.borderColor = QuickShotTheme.controlLine.cgColor
+        swatch.translatesAutoresizingMaskIntoConstraints = false
+        swatch.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        swatch.heightAnchor.constraint(equalToConstant: 28).isActive = true
+
+        let title = NSTextField(labelWithString: label)
+        title.font = QuickShotTheme.Font.body
+        title.textColor = QuickShotTheme.primaryText
+        let code = NSTextField(labelWithString: value)
+        code.font = QuickShotTheme.Font.numeric
+        code.textColor = QuickShotTheme.secondaryText
+
+        let row = NSStackView(views: [swatch, title, NSView(), code])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
     /// Two-column grid of checkboxes in a rounded box, fills parent width.
     private func makeToggleGrid(items: [(tag: Int, label: String)],
                                  defaultsKey: String,
@@ -2528,10 +2567,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
         box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.5).cgColor
-        box.layer?.cornerRadius = 6
+        box.layer?.backgroundColor = QuickShotTheme.composer.cgColor
+        box.layer?.cornerRadius = QuickShotTheme.Radius.group
         box.layer?.borderWidth = 1
-        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        box.layer?.borderColor = QuickShotTheme.controlLine.cgColor
 
         // Build rows of 2 columns using horizontal stack views inside a vertical stack
         let vStack = NSStackView()
@@ -2687,10 +2726,6 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         autoUpdateCheckbox.state = autoUpdate ? .on : .off
 
         betaUpdateCheckbox.state = UserDefaults.standard.bool(forKey: "betaUpdatesEnabled") ? .on : .off
-
-        accentColorWell.color = ToolbarLayout.accentColor
-        iconColorWell.color = ToolbarLayout.iconColor
-        bgColorWell.color = ToolbarLayout.bgColor
 
         let historySize = UserDefaults.standard.object(forKey: "historySize") as? Int ?? 10
         historySizeField.integerValue = historySize
@@ -3039,30 +3074,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let bg: NSColor
 
         static let all: [ThemePreset] = [
-            ThemePreset(name: "Default",
+            ThemePreset(name: "Rosé Pine Dawn",
                         accent: ToolbarLayout.defaultAccentColor,
                         icon:   ToolbarLayout.defaultIconColor,
                         bg:     ToolbarLayout.defaultBgColor),
-            ThemePreset(name: "Classic",
-                        accent: NSColor(calibratedRed: 0.00, green: 0.48, blue: 1.00, alpha: 1.0),
-                        icon:   .white,
-                        bg:     NSColor(white: 0.12, alpha: 1.0)),
-            ThemePreset(name: "Ocean",
-                        accent: NSColor(calibratedRed: 0.20, green: 0.70, blue: 0.75, alpha: 1.0),
-                        icon:   .white,
-                        bg:     NSColor(calibratedRed: 0.08, green: 0.12, blue: 0.18, alpha: 1.0)),
-            ThemePreset(name: "Sunset",
-                        accent: NSColor(calibratedRed: 1.00, green: 0.55, blue: 0.20, alpha: 1.0),
-                        icon:   .white,
-                        bg:     NSColor(calibratedRed: 0.15, green: 0.10, blue: 0.12, alpha: 1.0)),
-            ThemePreset(name: "Forest",
-                        accent: NSColor(calibratedRed: 0.30, green: 0.75, blue: 0.45, alpha: 1.0),
-                        icon:   .white,
-                        bg:     NSColor(calibratedRed: 0.08, green: 0.14, blue: 0.10, alpha: 1.0)),
-            ThemePreset(name: "Mono",
-                        accent: NSColor(white: 0.30, alpha: 1.0),
-                        icon:   .white,
-                        bg:     NSColor(white: 0.10, alpha: 1.0)),
         ]
     }
 
@@ -3091,9 +3106,9 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         ToolbarLayout.saveAccentColor(preset.accent)
         ToolbarLayout.saveIconColor(preset.icon)
         ToolbarLayout.saveBgColor(preset.bg)
-        accentColorWell.color = preset.accent
-        iconColorWell.color = preset.icon
-        bgColorWell.color = preset.bg
+        accentColorWell?.color = preset.accent
+        iconColorWell?.color = preset.icon
+        bgColorWell?.color = preset.bg
         notifyToolbarColorChange()
         updateThemePresetSelection()
     }

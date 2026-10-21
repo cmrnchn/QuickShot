@@ -77,15 +77,24 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         // would take the app down rather than open the editor.
         let screenFrame = NSScreen.preferredVisibleFrame
 
-        let minW: CGFloat = 800
-        let minH: CGFloat = 400
+        let minW: CGFloat = 1080
+        let minH: CGFloat = 680
         let maxW = screenFrame.width * 0.9
         let maxH = screenFrame.height * 0.9
-        // Add space for top bar (32), bottom toolbar (44), options row (40), right toolbar (46), padding
-        let chromeW: CGFloat = 46 + 60    // right toolbar + horizontal padding
-        let chromeH: CGFloat = 32 + 44 + 40 + 40  // top bar + bottom toolbar + options row + padding
-        let winW = min(maxW, max(minW, imgSize.width + chromeW))
-        let winH = min(maxH, max(minH, imgSize.height + chromeH))
+        // Add space for the Dawn header, floating composer, right toolbar and
+        // QuickShot's sidebar so the canvas still has useful room at min size.
+        let topBarHeight: CGFloat = 52
+        #if QUICKSHOT
+        let quickShotSidebarW = QSScreenshotWorkspaceHost.sidebarWidth
+        #else
+        let quickShotSidebarW: CGFloat = 0
+        #endif
+        let chromeW: CGFloat = quickShotSidebarW + 46 + 88
+        let chromeH: CGFloat = topBarHeight + 44 + 40 + 64
+        let targetW = min(maxW, max(minW, min(1440, imgSize.width + chromeW)))
+        let targetH = min(maxH, max(minH, min(900, imgSize.height + chromeH)))
+        let winW = max(minW, targetW)
+        let winH = max(minH, targetH)
 
         let win = EditorWindow(
             contentRect: NSRect(x: screenFrame.midX - winW/2,
@@ -126,14 +135,13 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         // The scroll view is inset from the top by the top bar height (32pt) so the
         // scrollbar and content don't go behind the top bar. Bottom/right toolbars
         // are handled via content insets since their sizes are dynamic.
-        let topBarHeight: CGFloat = 32
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: winW, height: winH - topBarHeight))
         scrollView.autoresizingMask = [.width, .height]
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = NSColor(white: 0.15, alpha: 1.0)
+        scrollView.backgroundColor = QuickShotTheme.main
         // We handle magnification ourselves in OverlayView.scrollWheel/magnify
         // to avoid NSScrollView's internal elastic physics at the zoom boundary.
         // Setting allowsMagnification=false prevents NSScrollView from fighting our zoom.
@@ -146,9 +154,9 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         // Insets so user can scroll past document edges to see content behind toolbars:
         // bottom=80 (bottom toolbar + options row), right=46 (right toolbar)
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 84, right: 50)
+        scrollView.contentInsets = NSEdgeInsets(top: 0, left: 50, bottom: 100, right: 50)
         // Extend scrollbar tracks to window edges (negate content insets effect on scrollers)
-        scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: -84, right: -50)
+        scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: -50, bottom: -100, right: -50)
 
         let clipView = CenteringClipView(frame: scrollView.contentView.frame)
         clipView.drawsBackground = false
@@ -161,7 +169,7 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         container.addSubview(scrollView)
 
         // Top bar — real NSView pinned to top of container
-        let topBar = EditorTopBarView(frame: NSRect(x: 0, y: winH - 32, width: winW, height: 32))
+        let topBar = EditorTopBarView(frame: NSRect(x: 0, y: winH - topBarHeight, width: winW, height: topBarHeight))
         topBar.overlayView = view
         container.addSubview(topBar)
         self.topBar = topBar

@@ -152,9 +152,10 @@ enum ToolbarCustomAction: Int {
         case .beautify:
             var button = ToolbarButton(action: .beautify, sfSymbol: "sparkles", tooltip: L("Beautify"))
             if beautifyEnabled {
-                let enabledColor = NSColor(calibratedRed: 1.0, green: 0.8, blue: 0.2, alpha: 1.0)
+                let enabledColor = ToolbarLayout.accentColor
                 button.tintColor = enabledColor
                 button.selectedTintColor = enabledColor
+                button.isSelected = true
             }
             return button
         case .removeBackground:
@@ -192,7 +193,8 @@ enum ToolbarCustomAction: Int {
         case .effects:
             var button = ToolbarButton(action: .effects, sfSymbol: "slider.horizontal.3", tooltip: L("Adjust"))
             if effectsActive {
-                button.tintColor = NSColor(calibratedRed: 1.0, green: 0.8, blue: 0.2, alpha: 1.0)
+                button.tintColor = ToolbarLayout.accentColor
+                button.isSelected = true
             }
             return button
         }
@@ -238,64 +240,42 @@ enum ToolbarActionPreferences {
 
 class ToolbarLayout {
 
-    // Default theme colors (Flameshot purple style)
-    static let defaultAccentColor = NSColor(calibratedRed: 0.55, green: 0.30, blue: 0.85, alpha: 1.0)
-    static let defaultIconColor = NSColor.white
-    static let defaultBgColor = NSColor(white: 0.12, alpha: 1.0)
+    // Rosé Pine Dawn + Pine. QuickShot intentionally ships one light aesthetic,
+    // so legacy toolbar color preferences no longer override the chrome.
+    static let defaultAccentColor = QuickShotTheme.accent
+    static let defaultIconColor = QuickShotTheme.icon
+    static let defaultBgColor = QuickShotTheme.composer
 
-    // User-customizable colors — read from UserDefaults with defaults matching the original look
-    static var accentColor: NSColor {
-        if let data = UserDefaults.standard.data(forKey: "toolbarAccentColor"),
-           let color = try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSColor.self, from: data) {
-            return color
-        }
-        return defaultAccentColor
-    }
-    static var iconColor: NSColor {
-        if let data = UserDefaults.standard.data(forKey: "toolbarIconColor"),
-           let color = try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSColor.self, from: data) {
-            return color
-        }
-        return defaultIconColor
-    }
-    static var bgColor: NSColor {
-        if let data = UserDefaults.standard.data(forKey: "toolbarBgColor"),
-           let color = try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSColor.self, from: data) {
-            return color
-        }
-        return defaultBgColor
-    }
+    static var accentColor: NSColor { QuickShotTheme.accent }
+    static var accentTintColor: NSColor { QuickShotTheme.accentTint }
+    static var iconColor: NSColor { QuickShotTheme.icon }
+    static var disabledIconColor: NSColor { QuickShotTheme.disabledIcon }
+    static var primaryTextColor: NSColor { QuickShotTheme.primaryText }
+    static var secondaryTextColor: NSColor { QuickShotTheme.secondaryText }
+    static var bgColor: NSColor { QuickShotTheme.composer }
+    static var hoverColor: NSColor { QuickShotTheme.hover }
+    static var borderColor: NSColor { QuickShotTheme.controlLine }
     static var handleColor: NSColor { accentColor }
-    static let cornerRadius: CGFloat = 6
+    static let cornerRadius: CGFloat = QuickShotTheme.Radius.iconButton
 
     /// Save accent color to UserDefaults.
     static func saveAccentColor(_ color: NSColor) {
-        if let data = try? NSKeyedArchiver.archivedData(withRootObject: color, requiringSecureCoding: false) {
-            UserDefaults.standard.set(data, forKey: "toolbarAccentColor")
-        }
+        resetColors()
     }
 
     /// Save icon color to UserDefaults.
     static func saveIconColor(_ color: NSColor) {
-        if let data = try? NSKeyedArchiver.archivedData(withRootObject: color, requiringSecureCoding: false) {
-            UserDefaults.standard.set(data, forKey: "toolbarIconColor")
-        }
+        resetColors()
     }
 
-    /// Appearance matching the toolbar background brightness.
-    /// Dark background → `.darkAqua`, light background → `.aqua`.
+    /// Dawn is a light theme; force Aqua so system controls match the shelf.
     static var appearance: NSAppearance? {
-        let color = bgColor.usingColorSpace(.deviceRGB) ?? bgColor
-        var brightness: CGFloat = 0
-        color.getHue(nil, saturation: nil, brightness: &brightness, alpha: nil)
-        return NSAppearance(named: brightness > 0.5 ? .aqua : .darkAqua)
+        NSAppearance(named: .aqua)
     }
 
     /// Save background color to UserDefaults.
     static func saveBgColor(_ color: NSColor) {
-        if let data = try? NSKeyedArchiver.archivedData(withRootObject: color, requiringSecureCoding: false) {
-            UserDefaults.standard.set(data, forKey: "toolbarBgColor")
-        }
+        resetColors()
     }
 
     /// Reset all colors to defaults.

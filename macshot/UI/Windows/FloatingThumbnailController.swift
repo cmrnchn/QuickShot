@@ -846,8 +846,8 @@ private class ThumbnailView: NSView {
         let path = NSBezierPath(roundedRect: r, xRadius: cr, yRadius: cr)
         path.addClip()
 
-        // Dark background doubles as the letterbox surface when fitting the image.
-        NSColor(white: 0.12, alpha: 1.0).setFill()
+        // Dawn background doubles as the letterbox surface when fitting the image.
+        QuickShotTheme.composer.setFill()
         NSBezierPath(roundedRect: r, xRadius: cr, yRadius: cr).fill()
 
         let scale = fitsImageInPreview
@@ -863,16 +863,14 @@ private class ThumbnailView: NSView {
         )
         image.draw(in: drawRect, from: .zero, operation: .copy, fraction: 1.0)
 
-        // White border
-        NSColor.white.withAlphaComponent(0.4).setStroke()
+        QuickShotTheme.controlLine.setStroke()
         let border = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: cr, yRadius: cr)
         border.lineWidth = 1.5
         border.stroke()
 
         guard isHovering else { return }
 
-        // Semi-transparent dark overlay
-        NSColor.black.withAlphaComponent(0.45).setFill()
+        QuickShotTheme.overlayDim.setFill()
         NSBezierPath(roundedRect: r, xRadius: cr, yRadius: cr).fill()
 
         let pad = scaled(10, minimum: 5)

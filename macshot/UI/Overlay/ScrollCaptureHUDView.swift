@@ -15,11 +15,13 @@ class ScrollCaptureHUDView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = ToolbarLayout.cornerRadius
+        layer?.cornerRadius = QuickShotTheme.Radius.hud
         layer?.backgroundColor = ToolbarLayout.bgColor.cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = ToolbarLayout.borderColor.cgColor
 
         infoLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        infoLabel.textColor = ToolbarLayout.iconColor
+        infoLabel.textColor = ToolbarLayout.primaryTextColor
         infoLabel.isEditable = false
         infoLabel.isBordered = false
         infoLabel.drawsBackground = false
@@ -30,9 +32,9 @@ class ScrollCaptureHUDView: NSView {
         autoScrollButton.bezelStyle = .recessed
         autoScrollButton.isBordered = false
         autoScrollButton.wantsLayer = true
-        autoScrollButton.layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.85).cgColor
+        autoScrollButton.layer?.backgroundColor = QuickShotTheme.primaryButton.cgColor
         autoScrollButton.layer?.cornerRadius = 12
-        autoScrollButton.contentTintColor = .white
+        autoScrollButton.contentTintColor = QuickShotTheme.primaryInk
         autoScrollButton.font = .systemFont(ofSize: 12, weight: .semibold)
         autoScrollButton.target = self
         autoScrollButton.action = #selector(autoScrollClicked)
@@ -42,9 +44,9 @@ class ScrollCaptureHUDView: NSView {
         stopButton.bezelStyle = .recessed
         stopButton.isBordered = false
         stopButton.wantsLayer = true
-        stopButton.layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.85).cgColor
+        stopButton.layer?.backgroundColor = QuickShotTheme.love.cgColor
         stopButton.layer?.cornerRadius = 12
-        stopButton.contentTintColor = .white
+        stopButton.contentTintColor = QuickShotTheme.primaryInk
         stopButton.font = .systemFont(ofSize: 12, weight: .semibold)
         stopButton.target = self
         stopButton.action = #selector(stopClicked)
@@ -75,10 +77,10 @@ class ScrollCaptureHUDView: NSView {
         isAutoScrolling = active
         if active {
             autoScrollButton.title = L("Scrolling...")
-            autoScrollButton.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.85).cgColor
+            autoScrollButton.layer?.backgroundColor = QuickShotTheme.love.cgColor
         } else {
             autoScrollButton.title = L("Auto Scroll")
-            autoScrollButton.layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.85).cgColor
+            autoScrollButton.layer?.backgroundColor = QuickShotTheme.primaryButton.cgColor
         }
     }
 
