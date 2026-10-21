@@ -37,16 +37,17 @@ class ToolOptionsRowView: NSView {
         super.addSubview(view)
         if let btn = view as? NSButton, btn.tag < 990 { btn.contentTintColor = ToolbarLayout.accentColor }
         if let slider = view as? NSSlider { slider.trackFillColor = ToolbarLayout.accentColor }
-        if let seg = view as? NSSegmentedControl { seg.selectedSegmentBezelColor = ToolbarLayout.accentColor }
+        if let seg = view as? NSSegmentedControl { seg.selectedSegmentBezelColor = ToolbarLayout.accentTintColor }
     }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = QuickShotTheme.Radius.composer
         layer?.backgroundColor = ToolbarLayout.bgColor.cgColor
-        // Match appearance to toolbar background brightness so system controls
-        // (NSSegmentedControl labels, NSTextField, NSButton titles) stay readable.
+        layer?.borderWidth = 1
+        layer?.borderColor = ToolbarLayout.borderColor.cgColor
+        // Dawn uses a light appearance so system controls match the shelf.
         appearance = ToolbarLayout.appearance
     }
 
@@ -288,7 +289,7 @@ class ToolOptionsRowView: NSView {
     private func addSeparator(at x: CGFloat) -> CGFloat {
         let sep = NSView(frame: NSRect(x: x + 6, y: 8, width: 1, height: rowHeight - 16))
         sep.wantsLayer = true
-        sep.layer?.backgroundColor = ToolbarLayout.iconColor.withAlphaComponent(0.1).cgColor
+        sep.layer?.backgroundColor = ToolbarLayout.borderColor.cgColor
         addSubview(sep)
         return x + 13
     }
@@ -297,8 +298,8 @@ class ToolOptionsRowView: NSView {
         var curX = x
 
         let nameLabel = NSTextField(labelWithString: tool == .loupe ? L("Size") : L("Stroke"))
-        nameLabel.font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
-        nameLabel.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.4)
+        nameLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        nameLabel.textColor = ToolbarLayout.secondaryTextColor
         nameLabel.sizeToFit()
         nameLabel.frame.origin = NSPoint(x: curX, y: (rowHeight - nameLabel.frame.height) / 2)
         addSubview(nameLabel)
@@ -325,7 +326,7 @@ class ToolOptionsRowView: NSView {
         let labelW: CGFloat = tool == .loupe ? 32 : 28
         let label = NSTextField(labelWithString: valStr)
         label.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-        label.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.6)
+        label.textColor = ToolbarLayout.secondaryTextColor
         label.alignment = .right
         label.frame = NSRect(x: curX, y: (rowHeight - 14) / 2, width: labelW, height: 14)
         label.tag = 997  // stroke value label
@@ -339,8 +340,8 @@ class ToolOptionsRowView: NSView {
         var curX = x
 
         let nameLabel = NSTextField(labelWithString: L("Zoom"))
-        nameLabel.font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
-        nameLabel.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.4)
+        nameLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        nameLabel.textColor = ToolbarLayout.secondaryTextColor
         nameLabel.sizeToFit()
         nameLabel.frame.origin = NSPoint(x: curX, y: (rowHeight - nameLabel.frame.height) / 2)
         addSubview(nameLabel)
@@ -358,7 +359,7 @@ class ToolOptionsRowView: NSView {
 
         let label = NSTextField(labelWithString: String(format: "%.1fx", currentVal))
         label.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-        label.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.6)
+        label.textColor = ToolbarLayout.secondaryTextColor
         label.alignment = .right
         label.frame = NSRect(x: curX, y: (rowHeight - 14) / 2, width: 38, height: 14)
         label.tag = 994
@@ -372,8 +373,8 @@ class ToolOptionsRowView: NSView {
         var curX = x
 
         let nameLabel = NSTextField(labelWithString: L("Dim"))
-        nameLabel.font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
-        nameLabel.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.4)
+        nameLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        nameLabel.textColor = ToolbarLayout.secondaryTextColor
         nameLabel.sizeToFit()
         nameLabel.frame.origin = NSPoint(x: curX, y: (rowHeight - nameLabel.frame.height) / 2)
         addSubview(nameLabel)
@@ -392,7 +393,7 @@ class ToolOptionsRowView: NSView {
 
         let label = NSTextField(labelWithString: "\(Int((currentVal * 100).rounded()))%")
         label.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-        label.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.6)
+        label.textColor = ToolbarLayout.secondaryTextColor
         label.alignment = .right
         label.frame = NSRect(x: curX, y: (rowHeight - 14) / 2, width: 38, height: 14)
         label.tag = 993
@@ -804,8 +805,8 @@ class ToolOptionsRowView: NSView {
     private func addCornerRadiusSlider(at x: CGFloat, ov: OverlayView) -> CGFloat {
         var curX = x
         let label = NSTextField(labelWithString: L("Radius"))
-        label.font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
-        label.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.4)
+        label.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        label.textColor = ToolbarLayout.secondaryTextColor
         label.sizeToFit()
         label.frame.origin = NSPoint(x: curX, y: (rowHeight - label.frame.height) / 2)
         addSubview(label)
@@ -822,7 +823,7 @@ class ToolOptionsRowView: NSView {
 
         let valLabel = NSTextField(labelWithString: "\(Int(radiusVal))px")
         valLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-        valLabel.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.6)
+        valLabel.textColor = ToolbarLayout.secondaryTextColor
         valLabel.alignment = .right
         valLabel.frame = NSRect(x: curX, y: (rowHeight - 14) / 2, width: 28, height: 14)
         valLabel.tag = 996  // corner radius value label
@@ -837,11 +838,11 @@ class ToolOptionsRowView: NSView {
         let btn = NSButton(checkboxWithTitle: title, target: nil, action: nil)
         btn.state = isOn ? .on : .off
         btn.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-        btn.contentTintColor = ToolbarLayout.iconColor.withAlphaComponent(0.7)
-        // Force white text regardless of system appearance (toolbar is always dark)
+        btn.contentTintColor = ToolbarLayout.secondaryTextColor
+        // Force themed text regardless of system appearance.
         if let cell = btn.cell as? NSButtonCell {
             let attrTitle = NSAttributedString(string: title, attributes: [
-                .foregroundColor: ToolbarLayout.iconColor.withAlphaComponent(0.7),
+                .foregroundColor: ToolbarLayout.secondaryTextColor,
                 .font: NSFont.systemFont(ofSize: 10, weight: .medium)
             ])
             cell.attributedTitle = attrTitle
@@ -871,8 +872,8 @@ class ToolOptionsRowView: NSView {
         curX = addSeparator(at: curX)
 
         let startLabel = NSTextField(labelWithString: L("Start:"))
-        startLabel.font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
-        startLabel.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.4)
+        startLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        startLabel.textColor = ToolbarLayout.secondaryTextColor
         startLabel.sizeToFit()
         startLabel.frame.origin = NSPoint(x: curX, y: (rowHeight - startLabel.frame.height) / 2)
         addSubview(startLabel)

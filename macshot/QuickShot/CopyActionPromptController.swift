@@ -8,8 +8,18 @@ final class QSCopyPromptController: NSObject {
     weak var coordinator: QSCoordinator?
     func show(_ item: QSClipboardItem) {
         close(); state = QSPromptState(item: item, now: Date.timeIntervalSinceReferenceDate)
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 430, height: 135), styleMask: [.nonactivatingPanel, .titled, .closable], backing: .buffered, defer: false)
-        p.title = "\(item.kind.rawValue.capitalized) copied"; p.hidesOnDeactivate = false; p.level = .floating; p.isReleasedWhenClosed = false
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 390, height: 112), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.hidesOnDeactivate = false; p.level = .floating; p.isReleasedWhenClosed = false
+        let container = NSView(frame: p.contentView?.bounds ?? .zero)
+        container.wantsLayer = true
+        container.layer?.backgroundColor = QuickShotTheme.composer.cgColor
+        container.layer?.cornerRadius = QuickShotTheme.Radius.hud
+        container.layer?.borderWidth = 1
+        container.layer?.borderColor = QuickShotTheme.controlLine.cgColor
+        p.contentView = container
         let open = QSButton("Open actions") { [weak self] in guard let self, let item = self.state?.item else { return }; self.coordinator?.select(item); self.coordinator?.showShelf(); self.close() }
         let save = QSButton("Save…") { [weak self] in guard let self, let item = self.state?.item else { return }; self.coordinator?.save(item); self.close() }
         let buttons = QSUI.stack([open, save], vertical: false)
@@ -20,8 +30,13 @@ final class QSCopyPromptController: NSObject {
                 self.close(); self.coordinator?.runWorkflow(definition, item: item)
             })
         }
-        QSUI.pin(QSUI.stack([QSUI.label(item.title, bold: true), buttons]), to: p.contentView!, inset: 14)
-        let screen = NSScreen.preferredVisibleFrame; p.setFrameOrigin(NSPoint(x: screen.maxX - 450, y: screen.maxY - 160)); p.orderFrontRegardless(); panel = p
+        let copied = QSUI.label("\(item.kind.rawValue.capitalized) copied", size: 12, bold: true)
+        let title = QSUI.label(item.title, size: 12)
+        title.lineBreakMode = .byTruncatingTail
+        QSUI.pin(QSUI.stack([copied, title, buttons], spacing: 8), to: p.contentView!, inset: 14)
+        let screen = NSScreen.preferredVisibleFrame
+        p.setFrameOrigin(NSPoint(x: screen.maxX - p.frame.width - 12, y: screen.maxY - p.frame.height - 12))
+        p.orderFrontRegardless(); panel = p
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let p = self.panel else { return }

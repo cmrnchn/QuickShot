@@ -4,9 +4,15 @@ import Cocoa
 final class QSButton: NSButton {
     var handler: (() -> Void)?
     init(_ title: String, symbol: String? = nil, handler: @escaping () -> Void) {
-        super.init(frame: .zero); self.title = title; self.handler = handler; bezelStyle = .rounded
+        super.init(frame: .zero); self.title = title; self.handler = handler
+        QuickShotTheme.styleSecondaryButton(self)
         target = self; action = #selector(invoke)
-        if let symbol { image = NSImage(systemSymbolName: symbol, accessibilityDescription: title); imagePosition = .imageLeading }
+        if let symbol {
+            image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+            imagePosition = .imageLeading
+            contentTintColor = QuickShotTheme.icon
+        }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     @objc private func invoke() { handler?() }
@@ -14,7 +20,10 @@ final class QSButton: NSButton {
 @MainActor
 enum QSUI {
     static func label(_ text: String, size: CGFloat = 13, bold: Bool = false) -> NSTextField {
-        let l = NSTextField(wrappingLabelWithString: text); l.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular); return l
+        let l = NSTextField(wrappingLabelWithString: text)
+        l.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+        l.textColor = bold ? QuickShotTheme.primaryText : QuickShotTheme.secondaryText
+        return l
     }
     static func stack(_ views: [NSView], vertical: Bool = true, spacing: CGFloat = 10) -> NSStackView {
         let s = NSStackView(views: views); s.orientation = vertical ? .vertical : .horizontal; s.alignment = vertical ? .leading : .centerY; s.distribution = .fill; s.spacing = spacing; return s
@@ -37,7 +46,7 @@ enum QSUI {
 @MainActor
 final class QSBackgroundView: NSView {
     override var isOpaque: Bool { true }
-    override func draw(_ dirtyRect: NSRect) { NSColor.windowBackgroundColor.setFill(); dirtyRect.fill() }
+    override func draw(_ dirtyRect: NSRect) { QuickShotTheme.main.setFill(); dirtyRect.fill() }
 }
 
 @MainActor

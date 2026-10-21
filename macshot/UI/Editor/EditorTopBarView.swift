@@ -5,6 +5,7 @@ import Cocoa
 class EditorTopBarView: NSView {
 
     weak var overlayView: OverlayView?
+    private var titleLabel: NSTextField!
     private var sizeLabel: NSTextField!
     private var zoomButton: NSButton!
     private var doneButton: NSButton?
@@ -14,11 +15,14 @@ class EditorTopBarView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         autoresizingMask = [.width, .minYMargin]  // pin to top, stretch width
-        layer?.backgroundColor = ToolbarLayout.bgColor.cgColor
+        layer?.backgroundColor = QuickShotTheme.main.cgColor
 
+        titleLabel = makeLabel(L("Screenshot"))
+        titleLabel.font = QuickShotTheme.Font.title
+        titleLabel.textColor = QuickShotTheme.primaryText
         sizeLabel = makeLabel("")
-        sizeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        sizeLabel.textColor = ToolbarLayout.iconColor.withAlphaComponent(0.45)
+        sizeLabel.font = QuickShotTheme.Font.numeric
+        sizeLabel.textColor = QuickShotTheme.secondaryText
 
         let cropBtn = makeButton("crop", tooltip: L("Crop"), action: #selector(cropClicked))
         let flipHBtn = makeButton("arrow.left.and.right.righttriangle.left.righttriangle.right", tooltip: L("Flip Horizontal"), action: #selector(flipHClicked))
@@ -27,55 +31,62 @@ class EditorTopBarView: NSView {
 
         // Zoom dropdown button
         zoomButton = NSButton()
-        zoomButton.bezelStyle = .recessed
+        zoomButton.bezelStyle = .regularSquare
         zoomButton.isBordered = false
         zoomButton.title = "100% ▾"
-        zoomButton.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        zoomButton.contentTintColor = ToolbarLayout.iconColor.withAlphaComponent(0.45)
+        zoomButton.font = QuickShotTheme.Font.numeric
+        zoomButton.contentTintColor = QuickShotTheme.secondaryText
+        zoomButton.wantsLayer = true
+        zoomButton.layer?.backgroundColor = QuickShotTheme.selected.cgColor
+        zoomButton.layer?.cornerRadius = 17
         zoomButton.target = self
         zoomButton.action = #selector(zoomButtonClicked)
 
         // Bottom border
         let border = NSView()
         border.wantsLayer = true
-        border.layer?.backgroundColor = NSColor(white: 0.25, alpha: 1.0).cgColor
+        border.layer?.backgroundColor = QuickShotTheme.hairline.cgColor
         border.translatesAutoresizingMaskIntoConstraints = false
         addSubview(border)
 
         // Layout with constraints
-        for v: NSView in [sizeLabel, cropBtn, flipHBtn, flipVBtn, addCaptureBtn, zoomButton] {
+        for v: NSView in [titleLabel, sizeLabel, cropBtn, flipHBtn, flipVBtn, addCaptureBtn, zoomButton] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 32),
+            heightAnchor.constraint(equalToConstant: 52),
 
-            sizeLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            sizeLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 14),
             sizeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
 
             cropBtn.leadingAnchor.constraint(equalTo: sizeLabel.trailingAnchor, constant: 16),
             cropBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
-            cropBtn.widthAnchor.constraint(equalToConstant: 24),
-            cropBtn.heightAnchor.constraint(equalToConstant: 22),
+            cropBtn.widthAnchor.constraint(equalToConstant: 32),
+            cropBtn.heightAnchor.constraint(equalToConstant: 32),
 
             flipHBtn.leadingAnchor.constraint(equalTo: cropBtn.trailingAnchor, constant: 4),
             flipHBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
-            flipHBtn.widthAnchor.constraint(equalToConstant: 24),
-            flipHBtn.heightAnchor.constraint(equalToConstant: 22),
+            flipHBtn.widthAnchor.constraint(equalToConstant: 32),
+            flipHBtn.heightAnchor.constraint(equalToConstant: 32),
 
             flipVBtn.leadingAnchor.constraint(equalTo: flipHBtn.trailingAnchor, constant: 4),
             flipVBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
-            flipVBtn.widthAnchor.constraint(equalToConstant: 24),
-            flipVBtn.heightAnchor.constraint(equalToConstant: 22),
+            flipVBtn.widthAnchor.constraint(equalToConstant: 32),
+            flipVBtn.heightAnchor.constraint(equalToConstant: 32),
 
             addCaptureBtn.leadingAnchor.constraint(equalTo: flipVBtn.trailingAnchor, constant: 12),
             addCaptureBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
-            addCaptureBtn.widthAnchor.constraint(equalToConstant: 24),
-            addCaptureBtn.heightAnchor.constraint(equalToConstant: 22),
+            addCaptureBtn.widthAnchor.constraint(equalToConstant: 32),
+            addCaptureBtn.heightAnchor.constraint(equalToConstant: 32),
 
             zoomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             zoomButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            zoomButton.heightAnchor.constraint(equalToConstant: 34),
 
             border.leadingAnchor.constraint(equalTo: leadingAnchor),
             border.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -88,12 +99,15 @@ class EditorTopBarView: NSView {
 
     private func makeButton(_ symbol: String, tooltip: String, action: Selector) -> NSButton {
         let btn = NSButton()
-        btn.bezelStyle = .recessed
+        btn.bezelStyle = .regularSquare
         btn.isBordered = false
         btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-        btn.contentTintColor = ToolbarLayout.iconColor.withAlphaComponent(0.85)
+        btn.contentTintColor = QuickShotTheme.icon
+        btn.wantsLayer = true
+        btn.layer?.cornerRadius = QuickShotTheme.Radius.iconButton
         btn.toolTip = tooltip
+        btn.setAccessibilityLabel(tooltip)
         btn.target = self
         btn.action = action
         return btn
@@ -197,11 +211,14 @@ class EditorTopBarView: NSView {
     func showDoneButton() {
         guard doneButton == nil else { return }
         let btn = NSButton()
-        btn.bezelStyle = .recessed
-        btn.isBordered = true
+        btn.bezelStyle = .regularSquare
+        btn.isBordered = false
         btn.title = L("Done")
-        btn.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        btn.contentTintColor = ToolbarLayout.accentColor
+        btn.font = QuickShotTheme.Font.label
+        btn.contentTintColor = QuickShotTheme.primaryText
+        btn.wantsLayer = true
+        btn.layer?.backgroundColor = NSColor.clear.cgColor
+        btn.layer?.cornerRadius = 17
         btn.target = self
         btn.action = #selector(doneClicked)
         btn.translatesAutoresizingMaskIntoConstraints = false

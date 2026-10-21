@@ -18,7 +18,7 @@ class RecordingHUDPanel: NSPanel {
     fileprivate(set) var userHasDragged = false
 
     private let hudHeight: CGFloat = 32
-    private let cornerRadius: CGFloat = 10
+    private let cornerRadius: CGFloat = QuickShotTheme.Radius.hud
 
     init() {
         super.init(
@@ -39,9 +39,9 @@ class RecordingHUDPanel: NSPanel {
         containerView.wantsLayer = true
         containerView.layer?.cornerRadius = cornerRadius
         containerView.panel = self
-        containerView.layer?.backgroundColor = ToolbarLayout.bgColor.withAlphaComponent(0.94).cgColor
-        containerView.layer?.borderWidth = 0.5
-        containerView.layer?.borderColor = ToolbarLayout.iconColor.withAlphaComponent(0.1).cgColor
+        containerView.layer?.backgroundColor = ToolbarLayout.bgColor.cgColor
+        containerView.layer?.borderWidth = 1
+        containerView.layer?.borderColor = ToolbarLayout.borderColor.cgColor
         contentView = containerView
 
         setupStopButton()
@@ -80,14 +80,14 @@ class RecordingHUDPanel: NSPanel {
 
     private func setupTimeLabel() {
         recordDot.font = .systemFont(ofSize: 11, weight: .bold)
-        recordDot.textColor = .systemRed
+        recordDot.textColor = QuickShotTheme.love
         recordDot.isBezeled = false
         recordDot.drawsBackground = false
         recordDot.isEditable = false
         containerView.addSubview(recordDot)
 
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-        timeLabel.textColor = ToolbarLayout.iconColor
+        timeLabel.textColor = ToolbarLayout.primaryTextColor
         timeLabel.isBezeled = false
         timeLabel.drawsBackground = false
         timeLabel.isEditable = false
@@ -98,7 +98,7 @@ class RecordingHUDPanel: NSPanel {
         let cfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
         dragHandle.image = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "Drag")?
             .withSymbolConfiguration(cfg)
-        dragHandle.contentTintColor = ToolbarLayout.iconColor.withAlphaComponent(0.35)
+        dragHandle.contentTintColor = ToolbarLayout.secondaryTextColor
         dragHandle.imageScaling = .scaleProportionallyDown
         containerView.addSubview(dragHandle)
     }

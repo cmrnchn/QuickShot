@@ -13,19 +13,24 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
     private var retainedPreviewWindows: [NSWindow] = []
     init(coordinator: QSCoordinator) {
         self.coordinator = coordinator
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "QuickShot · Capture. Collect. Act."; window.minSize = NSSize(width: 800, height: 640); window.isReleasedWhenClosed = false
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "QuickShot"; window.minSize = NSSize(width: 1080, height: 680); window.isReleasedWhenClosed = false
         super.init(window: window); window.delegate = self; window.center()
         window.contentView = QSBackgroundView(frame: window.contentView!.bounds)
+        window.contentView?.wantsLayer = true
+        window.contentView?.layer?.backgroundColor = QuickShotTheme.main.cgColor
         let navigation = QSUI.stack([
-            QSButton("Clipboard & actions", symbol: "doc.on.clipboard") { [weak self] in guard let self, self.canLeaveWorkspace() else { return }; self.workflowView = nil; self.displayedID = nil; self.renderSelection() },
+            QSButton("Clipboard", symbol: "doc.on.clipboard") { [weak self] in guard let self, self.canLeaveWorkspace() else { return }; self.workflowView = nil; self.displayedID = nil; self.renderSelection() },
             QSButton("Capture", symbol: "viewfinder") { [weak self] in self?.window?.orderOut(nil); (NSApp.delegate as? AppDelegate)?.perform(NSSelectorFromString("captureScreen")) },
             QSButton("Custom workflows", symbol: "arrow.triangle.branch") { [weak self] in self?.showWorkflows() },
             QSButton("Clipboard settings", symbol: "gearshape") { [weak coordinator] in coordinator?.showSettings() }
         ], vertical: false)
         let shelf = QSClipboardShelfView(coordinator: coordinator)
-        let body = QSUI.stack([QSUI.wrapped(navigation), QSUI.wrapped(workspace), shelf, QSUI.wrapped(status, inset: 10)], spacing: 0)
-        for child in body.arrangedSubviews { child.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
+        shelf.translatesAutoresizingMaskIntoConstraints = false
+        shelf.widthAnchor.constraint(equalToConstant: QSScreenshotWorkspaceHost.sidebarWidth).isActive = true
+        let content = QSUI.stack([QSUI.wrapped(navigation, inset: 16), QSUI.wrapped(workspace, inset: 20), QSUI.wrapped(status, inset: 12)], spacing: 0)
+        for child in content.arrangedSubviews { child.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true }
+        let body = QSUI.stack([shelf, content], vertical: false, spacing: 0)
         workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
         QSUI.pin(body, to: window.contentView!)
         coordinator.onStatus = { [weak self] message in self?.status.stringValue = message }
@@ -91,11 +96,7 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
             })
         }
         preview.heightAnchor.constraint(greaterThanOrEqualToConstant: 230).isActive = true
-        let buttons = actions.arrangedSubviews
-        buttons.forEach { actions.removeArrangedSubview($0); $0.removeFromSuperview() }
-        let rows = stride(from: 0, to: buttons.count, by: 4).map { QSUI.stack(Array(buttons[$0..<min($0 + 4, buttons.count)]), vertical: false) }
-        let actionRows = QSUI.stack(rows)
-        let layout = QSUI.stack([heading, metadata, preview, actionRows]); preview.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
+        let layout = QSUI.stack([heading, metadata, preview, actions]); preview.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
         mount(layout)
         activeTextView = textSession; activeOriginal = textSession?.string ?? ""
     }

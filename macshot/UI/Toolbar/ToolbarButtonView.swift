@@ -1,7 +1,7 @@
 import Cocoa
 
 /// Real NSView for a single toolbar button. Handles its own hover, press, drawing.
-/// Matches the existing dark toolbar look: purple accent, SF Symbols, color swatches.
+/// Draws the Rosé Pine Dawn toolbar control states, SF Symbols and color swatches.
 class ToolbarButtonView: NSView {
 
     var action: ToolbarButtonAction
@@ -38,7 +38,7 @@ class ToolbarButtonView: NSView {
     var onHover: ((ToolbarButtonAction, Bool) -> Void)?  // (action, isHovered)
 
     static let size: CGFloat = 32
-    private static let radius: CGFloat = 6
+    private static let radius: CGFloat = QuickShotTheme.Radius.iconButton
 
     var tooltipText: String = ""
 
@@ -47,6 +47,7 @@ class ToolbarButtonView: NSView {
         self.sfSymbol = sfSymbol
         self.tooltipText = tooltip
         super.init(frame: NSRect(x: 0, y: 0, width: Self.size, height: Self.size))
+        toolTip = tooltip
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -59,6 +60,7 @@ class ToolbarButtonView: NSView {
         swatchColor = data.bgColor
         sfSymbol = data.sfSymbol
         tooltipText = data.tooltip
+        toolTip = data.tooltip
         hasContextMenu = data.hasContextMenu
         if case .micAudio = action {
             // Preserve the live mic meter while this reused view is still the
@@ -80,11 +82,11 @@ class ToolbarButtonView: NSView {
         // Background
         let bg: NSColor
         if isPressed {
-            bg = ToolbarLayout.accentColor.withAlphaComponent(0.6)
+            bg = ToolbarLayout.borderColor
         } else if isOn {
-            bg = ToolbarLayout.accentColor
+            bg = ToolbarLayout.accentTintColor
         } else if isHovered {
-            bg = ToolbarLayout.iconColor.withAlphaComponent(0.12)
+            bg = ToolbarLayout.hoverColor
         } else {
             bg = NSColor.clear
         }
@@ -107,10 +109,10 @@ class ToolbarButtonView: NSView {
             let inset: CGFloat = 6
             let r = bounds.insetBy(dx: inset, dy: inset)
             swatch.setFill()
-            NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
-            ToolbarLayout.iconColor.withAlphaComponent(0.4).setStroke()
-            let border = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
-            border.lineWidth = 0.5
+            NSBezierPath(ovalIn: r).fill()
+            ToolbarLayout.borderColor.setStroke()
+            let border = NSBezierPath(ovalIn: r)
+            border.lineWidth = 1
             border.stroke()
             return
         }
@@ -119,7 +121,7 @@ class ToolbarButtonView: NSView {
         guard let name = sfSymbol else { return }
         let currentIsOn = isOn
         if cachedIcon == nil || cachedIconIsOn != currentIsOn {
-            let color = currentIsOn ? (selectedTintColor ?? ToolbarLayout.iconColor) : tintColor
+            let color = currentIsOn ? (selectedTintColor ?? ToolbarLayout.accentColor) : tintColor
             let key = Self.cacheKey(name: name, isOn: currentIsOn, color: color)
             if let cached = Self.iconCache[key] {
                 cachedIcon = cached
@@ -164,9 +166,96 @@ class ToolbarButtonView: NSView {
             path.line(to: NSPoint(x: bounds.maxX - 3, y: bounds.minY + 3))
             path.line(to: NSPoint(x: bounds.maxX - 3, y: bounds.minY + 3 + s))
             path.close()
-            ToolbarLayout.iconColor.withAlphaComponent(0.4).setFill()
+            ToolbarLayout.secondaryTextColor.withAlphaComponent(0.75).setFill()
             path.fill()
         }
+    }
+
+    // MARK: - Accessibility
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        if case .tool(_) = action { return .radioButton }
+        return .button
+    }
+
+    override func accessibilityLabel() -> String? {
+        accessibilityTextParts().label
+    }
+
+    override func accessibilityValue() -> Any? {
+        if swatchColor != nil { return colorAccessibilityName(swatchColor) }
+        return isOn ? L("selected") : nil
+    }
+
+    override func accessibilityHelp() -> String? {
+        accessibilityTextParts().help
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        if let onClick {
+            onClick(action)
+            return true
+        }
+        if let onMouseDown {
+            onMouseDown(action)
+            return true
+        }
+        return false
+    }
+
+    private func accessibilityTextParts() -> (label: String, help: String?) {
+        var text = tooltipText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return (L("Toolbar button"), nil) }
+        if let paren = text.firstIndex(of: "(") {
+            text = String(text[..<paren]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let separator = text.firstIndex(of: "—") {
+            let label = String(text[..<separator]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let help = String(text[text.index(after: separator)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (label.isEmpty ? tooltipText : label, help.isEmpty ? nil : help)
+        }
+        return (text, toolbarShortcutHelp(for: action))
+    }
+
+    private func toolbarShortcutHelp(for action: ToolbarButtonAction) -> String? {
+        switch action {
+        case .tool(.pencil): return L("Draw freehand. P")
+        case .tool(.line): return "L"
+        case .tool(.arrow): return "A"
+        case .tool(.rectangle): return "R"
+        case .tool(.ellipse): return "O"
+        case .tool(.marker): return "M"
+        case .tool(.text): return "T"
+        case .tool(.number): return L("Numbered step badge. N")
+        case .tool(.pixelate): return L("Pixelate or blur a region. B")
+        case .tool(.highlight): return L("Dim everything except a region. H")
+        case .tool(.stamp): return L("Emoji stamp. G")
+        case .tool(.colorSampler): return "I"
+        case .color: return L("Opens the palette")
+        case .undo: return "⌘Z"
+        case .redo: return "⇧⌘Z"
+        case .copy: return "⌘C"
+        case .save: return "⌘S"
+        case .cancel: return "Esc"
+        default: return nil
+        }
+    }
+
+    private func colorAccessibilityName(_ color: NSColor?) -> String? {
+        guard let color = color?.usingColorSpace(.sRGB) else { return nil }
+        if colorsClose(color, QuickShotTheme.love) { return L("Love") }
+        if colorsClose(color, QuickShotTheme.accent) { return L("Pine") }
+        return L("Custom color")
+    }
+
+    private func colorsClose(_ a: NSColor, _ b: NSColor) -> Bool {
+        guard let b = b.usingColorSpace(.sRGB) else { return false }
+        var ar: CGFloat = 0, ag: CGFloat = 0, ab: CGFloat = 0, br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0
+        a.getRed(&ar, green: &ag, blue: &ab, alpha: nil)
+        b.getRed(&br, green: &bg, blue: &bb, alpha: nil)
+        return abs(ar - br) < 0.03 && abs(ag - bg) < 0.03 && abs(ab - bb) < 0.03
     }
 
     // MARK: - Events

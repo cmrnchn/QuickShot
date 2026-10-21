@@ -36,15 +36,17 @@ final class ResolutionBoxView: NSView, NSTextFieldDelegate {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 17
         layer?.backgroundColor = ToolbarLayout.bgColor.cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = ToolbarLayout.borderColor.cgColor
         appearance = ToolbarLayout.appearance
 
         configureField(widthField)
         configureField(heightField)
 
         timesLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-        timesLabel.color = ToolbarLayout.iconColor.withAlphaComponent(0.55)
+        timesLabel.color = ToolbarLayout.secondaryTextColor
         addSubview(timesLabel)
 
         presetsButton.bezelStyle = .regularSquare
@@ -78,8 +80,8 @@ final class ResolutionBoxView: NSView, NSTextFieldDelegate {
         f.drawsBackground = false
         f.focusRingType = .none
         f.wantsLayer = true
-        f.layer?.cornerRadius = 5
-        f.layer?.backgroundColor = ToolbarLayout.iconColor.withAlphaComponent(0.12).cgColor
+        f.layer?.cornerRadius = 8
+        f.layer?.backgroundColor = QuickShotTheme.selected.cgColor
         f.formatter = ResolutionBoxView.intFormatter()
         addSubview(f)
     }
