@@ -1,3 +1,5 @@
+> Historical evidence only: this document predates the current online build and installation. Use [current regression results](quickshot-regression-results.md) and [feature parity audit](quickshot-feature-parity.md) for current status. Earlier direct-CLI live-check claims about QuickShot’s own Screen Recording/Accessibility authorization are invalid: macOS attributed those runs to Codex. They demonstrate engine behavior, not Launch Services QuickShot grants. Historical run details below are retained without reinterpreting them as current acceptance.
+
 # QuickShot local build verification
 
 Baseline verification on 2026-10-17. Branch: `codex/visual-shelf`.
