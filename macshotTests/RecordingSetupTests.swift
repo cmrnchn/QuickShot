@@ -178,6 +178,7 @@ private final class RecordingSetupDelegate: OverlayViewDelegate {
     var inputPermissionRequests = 0
     var cancellations = 0
     var outputRequests = 0
+    var ocrRequests = 0
     func overlayViewDidRequestInputMonitoringPermission() { inputPermissionRequests += 1 }
     func overlayViewDidCancel() { cancellations += 1 }
     func overlayViewDidConfirm() { outputRequests += 1 }
@@ -187,7 +188,7 @@ private final class RecordingSetupDelegate: OverlayViewDelegate {
     func overlayViewSelectionDidChange(_ rect: NSRect) {}
     func overlayViewDidRequestSaveAs() {}
     func overlayViewDidRequestPin() {}
-    func overlayViewDidRequestOCR() {}
+    func overlayViewDidRequestOCR() { ocrRequests += 1 }
     func overlayViewDidRequestFileSave() {}
     func overlayViewDidRequestUpload() {}
     func overlayViewDidRequestShare(anchorView: NSView?) {}
@@ -206,4 +207,127 @@ private final class RecordingSetupDelegate: OverlayViewDelegate {
     func overlayViewDidChangeSnapMode() {}
     func overlayViewRemoteSelectionDidFinish(_ rect: NSRect) {}
     func overlayViewDidRequestAddCapture() {}
+}
+
+/// Capture mode routing must not depend on which selection gesture is used.
+@MainActor
+final class OCRSelectionRoutingTests: XCTestCase {
+    private func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y),
+                           modifierFlags: [], timestamp: 1, windowNumber: 0,
+                           context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+
+    private func withOverlay(_ body: (OverlayView, RecordingSetupDelegate) -> Void) {
+        withDefaults(["captureSnapMode": 1, "windowSnapEnabled": true,
+                      "preSelectionResolutionPresetKind": 0]) {
+            let view = OverlayView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+            let delegate = RecordingSetupDelegate()
+            view.overlayDelegate = delegate
+            view.autoOCRMode = true
+            body(view, delegate)
+        }
+    }
+
+    func testOCRHeldDragDispatchesOCRWithoutImageOutput() {
+        withOverlay { view, delegate in
+            view.mouseDown(with: mouse(.leftMouseDown, 100, 100))
+            view.mouseDragged(with: mouse(.leftMouseDragged, 400, 300))
+            view.mouseUp(with: mouse(.leftMouseUp, 400, 300))
+            XCTAssertEqual(delegate.ocrRequests, 1)
+            XCTAssertEqual(delegate.outputRequests, 0)
+            XCTAssertFalse(view.autoOCRMode)
+        }
+    }
+
+    func testOCRRightClickAnchoredSelectionDispatchesOCRWithoutImageOutput() {
+        withOverlay { view, delegate in
+            view.rightMouseDown(with: mouse(.rightMouseDown, 100, 100))
+            view.rightMouseDown(with: mouse(.rightMouseDown, 400, 300))
+            XCTAssertEqual(delegate.ocrRequests, 1)
+            XCTAssertEqual(delegate.outputRequests, 0)
+            XCTAssertFalse(view.autoOCRMode)
+        }
+    }
+
+    func testOCRFullScreenShortcutDispatchesOCRWithoutImageOutput() {
+        withOverlay { view, delegate in
+            view.keyDown(with: TestKeyEvent.keyDown(characters: "f", keyCode: 3))
+            XCTAssertEqual(view.selectionRect, view.bounds)
+            XCTAssertEqual(delegate.ocrRequests, 1)
+            XCTAssertEqual(delegate.outputRequests, 0)
+            XCTAssertFalse(view.autoOCRMode)
+        }
+    }
+
+    func testCancelledAnchoredOCRCanBeRepeatedAfterReset() {
+        withOverlay { view, delegate in
+            view.rightMouseDown(with: mouse(.rightMouseDown, 100, 100))
+            view.keyDown(with: TestKeyEvent.keyDown(characters: "\u{1B}", keyCode: 53))
+            XCTAssertEqual(delegate.ocrRequests, 0)
+            XCTAssertEqual(delegate.outputRequests, 0)
+            // Returning a pooled overlay to idle clears session intent.
+            view.reset()
+            XCTAssertFalse(view.autoOCRMode)
+            for count in 1...2 {
+                view.autoOCRMode = true
+                view.rightMouseDown(with: mouse(.rightMouseDown, 100, 100))
+                view.mouseDown(with: mouse(.leftMouseDown, 400, 300))
+                XCTAssertEqual(delegate.ocrRequests, count)
+                XCTAssertEqual(delegate.outputRequests, 0)
+                view.reset()
+            }
+        }
+    }
+}
+
+@MainActor
+final class OCRProcessingInteractionTests: XCTestCase {
+    func testProcessingBlocksImageOutputAndAllowsEscapeCancellation() {
+        let view = OverlayView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let delegate = RecordingSetupDelegate()
+        view.overlayDelegate = delegate
+        view.applySelection(NSRect(x: 100, y: 100, width: 300, height: 200))
+        view.beginOCRProcessing()
+        XCTAssertTrue(view.isOCRProcessing)
+        XCTAssertFalse(view.showToolbars)
+        view.keyDown(with: TestKeyEvent.keyDown(characters: "\r", keyCode: 36))
+        XCTAssertTrue(view.performKeyEquivalent(with: TestKeyEvent.keyDown(characters: "c", keyCode: 8, modifiers: .command)))
+        view.handleToolbarAction(.copy)
+        let doubleClick = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 200, y: 200),
+            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
+            eventNumber: 1, clickCount: 2, pressure: 1)!
+        view.mouseDown(with: doubleClick)
+        XCTAssertEqual(delegate.outputRequests, 0)
+        XCTAssertEqual(delegate.ocrRequests, 0)
+        view.keyDown(with: TestKeyEvent.keyDown(characters: "\u{1B}", keyCode: 53))
+        XCTAssertEqual(delegate.cancellations, 1)
+        view.reset()
+        XCTAssertFalse(view.isOCRProcessing)
+    }
+
+    func testPreparationFailureRestoresUsableSelection() {
+        let view = OverlayView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        view.applySelection(NSRect(x: 100, y: 100, width: 300, height: 200))
+        view.beginOCRProcessing()
+        view.failOCRProcessing("Generated recognition failure")
+        XCTAssertFalse(view.isOCRProcessing)
+        XCTAssertTrue(view.showToolbars)
+        XCTAssertEqual(view.state, .selected)
+    }
+}
+
+final class OCRRequestGateTests: XCTestCase {
+    func testCancellationRejectsDelayedResultWithoutConsumingNewRequest() throws {
+        var gate = OCRRequestGate()
+        let cancelled = try XCTUnwrap(gate.begin())
+        XCTAssertNil(gate.begin(), "Duplicate OCR must not start while recognition is active")
+        gate.cancel()
+        let next = try XCTUnwrap(gate.begin())
+        XCTAssertFalse(gate.finish(cancelled), "Cancelled work cannot dismiss a reused overlay")
+        XCTAssertTrue(gate.isActive, "Stale completion must not cancel the next session")
+        XCTAssertTrue(gate.finish(next))
+        XCTAssertFalse(gate.isActive)
+        XCTAssertFalse(gate.finish(next), "A result is published at most once")
+    }
 }

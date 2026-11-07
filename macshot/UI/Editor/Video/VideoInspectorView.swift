@@ -64,6 +64,16 @@ final class VideoInspectorView: NSView {
         rebuild()
     }
 
+    #if QUICKSHOT
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = VideoEditorStyle.panel.cgColor
+        }
+        needsDisplay = true
+    }
+    #endif
+
     required init?(coder: NSCoder) { fatalError() }
 
     func tearDown() {
@@ -254,7 +264,7 @@ final class VideoInspectorView: NSView {
     private func button(_ title: String, symbol: String?, primary: Bool = false, action: Selector) -> VideoPillButton {
         let button = VideoPillButton(title: title, symbol: symbol, target: self, action: action)
         if primary {
-            button.fill = VideoEditorStyle.accent
+            button.fill = VideoEditorStyle.primaryFill
             button.textColor = .white
         }
         button.heightAnchor.constraint(equalToConstant: 30).isActive = true

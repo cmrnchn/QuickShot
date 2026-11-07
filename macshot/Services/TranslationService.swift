@@ -15,9 +15,13 @@ enum TranslationService {
 
     static var provider: TranslationProvider {
         get {
+            #if QUICKSHOT && OFFLINE
+            return .apple
+            #else
             if let raw = UserDefaults.standard.string(forKey: "translationProvider"),
                let p = TranslationProvider(rawValue: raw) { return p }
             return .google  // Google by default — Apple requires language pack downloads
+            #endif
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "translationProvider") }
     }
@@ -154,7 +158,11 @@ enum TranslationService {
         if #available(macOS 15.0, *), provider == .apple {
             translateBatchApple(texts: texts, targetLang: targetLang, completion: completion)
         } else {
+            #if QUICKSHOT && OFFLINE
+            completion(.failure(TranslationError.appleTranslation("On-device translation requires macOS 15 or later and installed language packs.")))
+            #else
             translateBatchGoogle(texts: texts, targetLang: targetLang, completion: completion)
+            #endif
         }
     }
 
@@ -291,6 +299,34 @@ enum TranslationService {
     }
 }
 
+/// Main-actor ownership for one translation request and at most one session worker.
+@MainActor
+final class TranslationJobGate {
+    typealias Completion = (Result<[String], Error>) -> Void
+    private var id: UUID?
+    private var completion: Completion?
+    private var sessionClaimed = false
+
+    func begin(completion: @escaping Completion) -> UUID {
+        let previous = self.completion
+        let next = UUID()
+        id = next; self.completion = completion; sessionClaimed = false
+        previous?(.failure(CancellationError()))
+        return next
+    }
+    func isCurrent(_ id: UUID) -> Bool { self.id == id }
+    func claimSession(_ id: UUID) -> Bool {
+        guard isCurrent(id), !sessionClaimed else { return false }
+        sessionClaimed = true; return true
+    }
+    func takeCompletion(_ id: UUID) -> Completion? {
+        guard isCurrent(id) else { return nil }
+        let callback = completion
+        self.id = nil; completion = nil; sessionClaimed = false
+        return callback
+    }
+}
+
 // MARK: - SwiftUI bridge for Apple Translation
 
 /// Uses a hidden SwiftUI view with .translationTask() to obtain a TranslationSession.
@@ -303,89 +339,64 @@ final class TranslationBridge: ObservableObject {
     @Published var config: TranslationSession.Configuration?
     private var hostingView: NSView?
     private var pendingTexts: [String] = []
-    private var pendingCompletion: ((Result<[String], Error>) -> Void)?
-
-    private var translationID: UUID?
+    private let jobs = TranslationJobGate()
 
     func translate(
         texts: [String],
         configuration: TranslationSession.Configuration,
         completion: @escaping (Result<[String], Error>) -> Void
     ) {
-        // Cancel any in-flight translation before starting a new one
-        if pendingCompletion != nil {
-            cleanup()
-        }
-
-        let thisID = UUID()
-        translationID = thisID
+        cleanupView()
+        let id = jobs.begin(completion: completion)
+        // A superseded caller may synchronously start another request.
+        guard jobs.isCurrent(id) else { return }
         pendingTexts = texts
-        pendingCompletion = completion
-
-        // Create hidden SwiftUI view and attach to a window
-        let view = TranslationBridgeView(bridge: self)
-        let hosting = NSHostingView(rootView: view)
+        let hosting = NSHostingView(rootView: TranslationBridgeView(bridge: self, jobID: id))
         hosting.frame = NSRect(x: -1, y: -1, width: 1, height: 1)
         if let window = NSApp.windows.first(where: { $0.contentView != nil }) {
             window.contentView?.addSubview(hosting)
         }
         hostingView = hosting
-
-        // Setting config triggers .translationTask
         config = configuration
-
-        // Timeout: if session doesn't respond in 10s, report error
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-            guard let self = self, self.translationID == thisID, self.pendingCompletion != nil else { return }
-            let completion = self.pendingCompletion
-            self.cleanup()
-            completion?(.failure(TranslationError.appleTranslation("Apple Translation timed out. The language pack may need to be downloaded in System Settings.")))
+        // Cold language-pack startup can exceed ten seconds, but every job is bounded.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            self?.finish(id, result: .failure(TranslationError.appleTranslation("Apple Translation timed out. The language pack may need to be downloaded in System Settings.")))
         }
     }
 
-    fileprivate func sessionReady(_ session: TranslationSession) {
-        // Ignore stale sessions from cancelled translations
-        guard pendingCompletion != nil else { return }
+    fileprivate func sessionReady(_ session: TranslationSession, jobID: UUID) {
+        // SwiftUI may deliver more than one session or deliver an old view's session.
+        guard jobs.claimSession(jobID) else { return }
         let texts = pendingTexts
-        let completion = pendingCompletion
-        let activeID = translationID
         Task {
             do {
                 var results = Array(repeating: "", count: texts.count)
                 for (i, text) in texts.enumerated() {
-                    // Bail if a new translation was started while we're iterating
-                    let stillActive = await MainActor.run { self.translationID == activeID }
-                    guard stillActive else { return }
+                    guard jobs.isCurrent(jobID) else { return }
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else {
-                        results[i] = text
-                        continue
-                    }
+                    guard !trimmed.isEmpty else { results[i] = text; continue }
                     let response = try await session.translate(trimmed)
+                    guard jobs.isCurrent(jobID) else { return }
                     results[i] = response.targetText
                 }
-                await MainActor.run {
-                    guard self.translationID == activeID else { return }
-                    self.cleanup()
-                    completion?(.success(results))
-                }
+                finish(jobID, result: .success(results))
             } catch {
-                await MainActor.run {
-                    guard self.translationID == activeID else { return }
-                    self.cleanup()
-                    let desc = error.localizedDescription
-                    let msg = "Apple Translation failed: \(desc). You can switch to Google Translate in Settings."
-                    completion?(.failure(TranslationError.appleTranslation(msg)))
-                }
+                finish(jobID, result: .failure(TranslationError.appleTranslation("Apple Translation failed: \(error.localizedDescription). You can switch to Google Translate in Settings.")))
             }
         }
     }
 
-    private func cleanup() {
+    private func finish(_ id: UUID, result: Result<[String], Error>) {
+        // Consume ownership before clearing SwiftUI state or calling user code.
+        guard let completion = jobs.takeCompletion(id) else { return }
+        cleanupView()
+        completion(result)
+    }
+
+    private func cleanupView() {
         hostingView?.removeFromSuperview()
         hostingView = nil
         pendingTexts = []
-        pendingCompletion = nil
         config = nil
     }
 }
@@ -393,13 +404,14 @@ final class TranslationBridge: ObservableObject {
 @available(macOS 15.0, *)
 private struct TranslationBridgeView: View {
     @ObservedObject var bridge: TranslationBridge
+    let jobID: UUID
 
     var body: some View {
         Color.clear
             .frame(width: 1, height: 1)
             .translationTask(bridge.config) { session in
                 await MainActor.run {
-                    bridge.sessionReady(session)
+                    bridge.sessionReady(session, jobID: jobID)
                 }
             }
     }

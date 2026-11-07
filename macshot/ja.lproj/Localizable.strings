@@ -855,3 +855,18 @@
 "Zoom out timeline" = "タイムラインを縮小";
 "macOS" = "macOS";
 "Sway" = "揺れ";
+
+/* English fallback for new QuickShot capture controls. */
+"%d of %d" = "%d of %d";
+"Copy section" = "Copy section";
+"Could not prepare the selected area for text recognition. Try selecting it again." = "Could not prepare the selected area for text recognition. Try selecting it again.";
+"Creates a folder containing the full original, numbered PNG sections, and their pixel bounds." = "Creates a folder containing the full original, numbered PNG sections, and their pixel bounds.";
+"No text or QR code found. Your clipboard is unchanged." = "No text or QR code found. Your clipboard is unchanged.";
+"Recognizing text… Esc to cancel" = "Recognizing text… Esc to cancel";
+"Save all includes the full original · Overlapping sections in reading order" = "Save all includes the full original · Overlapping sections in reading order";
+"Save all…" = "Save all…";
+"Save here" = "Save here";
+"Save this scroll capture before closing?" = "Save this scroll capture before closing?";
+"Saving…" = "Saving…";
+"Scroll capture sections" = "Scroll capture sections";
+"The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";

@@ -11,10 +11,11 @@ final class QSScriptWorkspaceController: NSView, NSTextViewDelegate {
     private let folder = QSUI.label("Choose a working folder before running")
     private var directoryURL: URL?
     private var trustedExecutable: String?
+    private var trustedExecutableURL: URL?
     init(item: QSClipboardItem, coordinator: QSCoordinator) {
         self.item = item; self.coordinator = coordinator; lastOutputText = item.text ?? ""; document = QSScriptDocument(text: item.text ?? "")
         super.init(frame: .zero)
-        editor.string = document.text; editor.font = .monospacedSystemFont(ofSize: 13, weight: .regular); editor.isRichText = false; editor.allowsUndo = true; editor.delegate = self
+        editor.string = document.text; editor.font = .monospacedSystemFont(ofSize: 13, weight: .regular); editor.isRichText = false; editor.allowsUndo = true; editor.delegate = self; editor.textContainerInset = NSSize(width: 16, height: 16); editor.textColor = .labelColor; editor.backgroundColor = .textBackgroundColor
         let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.documentView = editor
         editor.isVerticallyResizable = true; editor.isHorizontallyResizable = false; editor.textContainer?.widthTracksTextView = true
         interpreter.addItems(withTitles: ["Choose interpreter…", "/bin/zsh", "/bin/bash", "/bin/sh", "/usr/bin/python3", "Choose executable…"]); interpreter.selectItem(withTitle: document.interpreter.isEmpty ? "Choose interpreter…" : document.interpreter)
@@ -25,17 +26,30 @@ final class QSScriptWorkspaceController: NSView, NSTextViewDelegate {
             guard let self else { return }
             do { self.document.arguments = try QSScriptArguments.parse(argEditor?.string ?? "[]"); self.run() } catch { QSUI.error(error) }
         }
-        let side = QSUI.stack([QSUI.label("Run configuration", bold: true), QSUI.field("Interpreter", interpreter), QSUI.field("Arguments as JSON strings · [\"a\\nb\", \"\"]", argScroll), choose, folder, QSUI.label("Terminal runs with your user account access, outside QuickShot’s sandbox. Each run requires review.", size: 12), review])
-        side.widthAnchor.constraint(equalToConstant: 245).isActive = true
-        let main = QSUI.stack([scroll, side], vertical: false); scroll.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
-        scroll.heightAnchor.constraint(equalToConstant: 275).isActive = true
+        review.isPrimary = true
+        let notice = QSUI.label("Terminal runs with your user account access, outside QuickShot’s sandbox. Each run requires review.", size: 12)
+        let side = QSUI.stack([QSUI.label("Run configuration", size: 16, bold: true), QSUI.field("Interpreter", interpreter), QSUI.field("Arguments · JSON string array", argScroll), choose, folder, notice, NSView()], spacing: 12)
+        [folder, notice].forEach { $0.widthAnchor.constraint(equalTo: side.widthAnchor).isActive = true }
+        let inspector = QSUI.wrapped(side, inset: 18)
+        QSUI.surface(inspector, color: QSTheme.linen)
+        inspector.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        let documentBody = QSUI.stack([QSUI.label(item.title, size: 18, bold: true), scroll, QSUI.label("Original preserved · Copy or save to retain edits", size: 11)], spacing: 12)
+        scroll.widthAnchor.constraint(equalTo: documentBody.widthAnchor).isActive = true
+        let documentPane = QSUI.wrapped(documentBody, inset: 20)
+        QSUI.surface(documentPane, color: NSColor.textBackgroundColor)
+        let main = QSUI.stack([documentPane, inspector], vertical: false, spacing: 0)
+        [documentPane, inspector].forEach { $0.heightAnchor.constraint(equalTo: main.heightAnchor).isActive = true }
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 230).isActive = true
         let actions = QSUI.stack([
             QSButton("Copy script") { [weak self] in self?.copy() },
             QSButton("Save script…") { [weak self] in guard let self else { return }; do { var edited = try QSClipboardItem(text: self.editor.string, source: "QuickShot script"); edited.kind = .script; let text = self.editor.string; self.coordinator.save(edited) { [weak self] success in if success { self?.lastOutputText = text } } } catch { QSUI.error(error) } },
             QSButton("Restore original") { [weak self] in guard let self else { return }; self.document.restore(); self.editor.string = self.document.text; self.lastOutputText = self.document.original; self.editor.discardUndoHistory() },
             QSButton("Create workflow…") { [weak coordinator] in coordinator?.showWorkflows() }
         ], vertical: false)
-        let stack = QSUI.stack([main, actions]); main.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        (actions.arrangedSubviews.first as? QSButton)?.isPrimary = true
+        let commandRow = QSUI.stack([QSUI.label("Script editor", size: 16, bold: true), NSView(), review], vertical: false)
+        let stack = QSUI.stack([commandRow, main, actions], spacing: 12)
+        [commandRow, main, actions].forEach { $0.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         QSUI.pin(stack, to: self)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -53,12 +67,21 @@ final class QSScriptWorkspaceController: NSView, NSTextViewDelegate {
         let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.prompt = "Trust this interpreter"
         guard panel.runModal() == .OK, let url = panel.url, FileManager.default.isExecutableFile(atPath: url.path) else { interpreter.selectItem(withTitle: document.interpreter.isEmpty ? "Choose interpreter…" : document.interpreter); return }
         trustedExecutable = url.path
+        trustedExecutableURL = url
         if interpreter.numberOfItems > 6 { interpreter.removeItem(at: 5) }
         interpreter.insertItem(withTitle: url.path, at: 5); interpreter.selectItem(at: 5)
         document.interpreter = url.path
     }
     private func run() {
         guard let dir = directoryURL else { chooseFolder(); return }
+        let access = QSScriptResourceAccess()
+        access.include(dir)
+        if let trustedExecutableURL { access.include(trustedExecutableURL) }
+        var awaitingTerminal = false
+        defer {
+            if !awaitingTerminal { access.finish() }
+            document.consumeReview()
+        }
         document.text = editor.string; document.interpreter = interpreter.titleOfSelectedItem ?? "/bin/zsh"
         guard (QSTerminalLauncher.knownInterpreter(document.interpreter) || document.interpreter == trustedExecutable), FileManager.default.isExecutableFile(atPath: document.interpreter) else { QSUI.error(QSError.message("Choose a supported interpreter.")); return }
         let snapshot = document
@@ -71,7 +94,7 @@ final class QSScriptWorkspaceController: NSView, NSTextViewDelegate {
         guard alert.runModal() == .alertFirstButtonReturn else { return }; document.review()
         let export = NSOpenPanel(); export.canChooseFiles = false; export.canChooseDirectories = true; export.canCreateDirectories = true; export.prompt = "Save script & launcher here"; export.message = "Choose a durable folder for the reviewed script and its Terminal launcher. These files remain after QuickShot closes."
         guard export.runModal() == .OK, let destination = export.url else { document.consumeReview(); return }
-        let access = destination.startAccessingSecurityScopedResource(); defer { if access { destination.stopAccessingSecurityScopedResource() }; document.consumeReview() }
+        access.include(destination)
         do {
             let stem = "quickshot-" + UUID().uuidString
             let script = destination.appendingPathComponent(stem + ".sh"), command = destination.appendingPathComponent(stem + ".command")
@@ -83,9 +106,46 @@ final class QSScriptWorkspaceController: NSView, NSTextViewDelegate {
                 if let error { coordinator?.report(error.localizedDescription) }
                 else { coordinator?.onStatus?("Handed off to Terminal. Output and exit status appear there.") }
             }
-            NSWorkspace.shared.open([command], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-                Task { @MainActor in report(error) }
+            awaitingTerminal = true
+            NSWorkspace.shared.open([command], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()) { application, error in
+                let launched = application != nil
+                Task { @MainActor in
+                    defer { access.finish() }
+                    if let error {
+                        report(QSError.message("Could not open the reviewed launcher in Terminal: \(error.localizedDescription) Reviewed files remain at \(destination.path)."))
+                    } else if !launched {
+                        report(QSError.message("Terminal did not accept the reviewed launcher. Reviewed files remain at \(destination.path)."))
+                    } else {
+                        report(nil)
+                    }
+                }
             }
         } catch { QSUI.error(error) }
+    }
+}
+
+/// Keep selected locations accessible until Launch Services completes the
+/// handoff, including when the editor is closed while Terminal is opening.
+@MainActor
+final class QSScriptResourceAccess {
+    private var urls: [URL] = []
+    private let begin: (URL) -> Bool
+    private let end: (URL) -> Void
+
+    init(begin: @escaping (URL) -> Bool = { $0.startAccessingSecurityScopedResource() },
+         end: @escaping (URL) -> Void = { $0.stopAccessingSecurityScopedResource() }) {
+        self.begin = begin
+        self.end = end
+    }
+
+    func include(_ url: URL) {
+        guard !urls.contains(url), begin(url) else { return }
+        urls.append(url)
+    }
+
+    func finish() {
+        let granted = urls
+        urls.removeAll()
+        for url in granted.reversed() { end(url) }
     }
 }

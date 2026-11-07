@@ -53,6 +53,19 @@ typealias S3Uploader = DisabledProbeUploader
         NSApp.mainMenu = menu
         let env = ProcessInfo.processInfo.environment
         if let root = env["PROBE_ROOT"] { RecordingSessionStore.probeRoot = URL(fileURLWithPath: root, isDirectory: true) }
+        if Bundle.main.object(forInfoDictionaryKey: "ProjectCheckProbe") as? Bool == true {
+            Task {
+                do {
+                    try await runVideoProjectCheck(input: ProbeInput.url, directory: ProbeInput.directory)
+                    FileHandle.standardOutput.write(Data("PROJECT_CHECK_PASS\n".utf8))
+                    exit(0)
+                } catch {
+                    FileHandle.standardError.write(Data("PROJECT_CHECK_FAIL \(error)\n".utf8))
+                    exit(1)
+                }
+            }
+            return
+        }
         if Bundle.main.object(forInfoDictionaryKey: "AudioMergeProbe") as? Bool == true { openAudioMixer() }
         else if let video = env["PROBE_VIDEO"] {
             VideoEditorWindowController.open(url: URL(fileURLWithPath: video), deleteOnClose: false)

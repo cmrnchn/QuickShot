@@ -35,15 +35,28 @@ class PermissionOnboardingController: NSWindowController {
 
     // MARK: - Init
 
+    private static func windowRect(returningUser: Bool) -> NSRect {
+        #if QUICKSHOT
+        return NSRect(x: 0, y: 0, width: 480, height: 300)
+        #else
+        return NSRect(x: 0, y: 0, width: 400, height: returningUser ? 610 : 520)
+        #endif
+    }
+
     init(returningUser: Bool = PermissionOnboardingController.isReturningUser()) {
         isReturningUser = returningUser
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 400, height: returningUser ? 610 : 520),
+            contentRect: Self.windowRect(returningUser: returningUser),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        #if QUICKSHOT
+        window.title = "QuickShot · Capture access"
+        QSTheme.applyWindow(window)
+        #else
         window.title = returningUser ? L("Welcome back to macshot") : L("Welcome to macshot")
+        #endif
         window.center()
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = false
@@ -69,6 +82,9 @@ class PermissionOnboardingController: NSWindowController {
     private weak var checkmark: NSTextField?
 
     private func buildUI() {
+        #if QUICKSHOT
+        buildQuickShotUI()
+        #else
         guard let cv = window?.contentView else { return }
         cv.wantsLayer = true
 
@@ -212,7 +228,28 @@ class PermissionOnboardingController: NSWindowController {
             contBtn.widthAnchor.constraint(equalToConstant: 260),
             contBtn.bottomAnchor.constraint(equalTo: cv.bottomAnchor, constant: -20),
         ])
+        #endif
     }
+
+    #if QUICKSHOT
+    private func buildQuickShotUI() {
+        guard let window else { return }
+        let root = QSBackgroundView(frame: NSRect(origin: .zero, size: window.frame.size))
+        let heading = QSUI.label("Capture access needs attention", size: 22, bold: true)
+        let detail = QSUI.label("QuickShot could not capture this screen. Clipboard history is still available. Enable QuickShot in Screen Recording settings, then try your capture again.", size: 13)
+        detail.textColor = .secondaryLabelColor
+        let status = QSUI.label("Capture access has not been verified.", size: 12); status.textColor = .secondaryLabelColor; statusLabel = status
+        let settings = QSButton("Open System Settings") { [weak self] in self?.openSettings() }; settings.isPrimary = true; actionButton = settings
+        let clipboard = QSButton("Use clipboard") { [weak self] in self?.close(); QSCoordinator.shared.showShelf() }
+        let proceed = QSButton("Continue") { [weak self] in self?.continueClicked() }; proceed.isHidden = true; continueButton = proceed
+        let actions = QSUI.stack([settings, clipboard, proceed], vertical: false, spacing: 8)
+        for button in [settings, clipboard, proceed] { button.heightAnchor.constraint(equalToConstant: 32).isActive = true }
+        let body = QSUI.stack([heading, detail, status, actions], spacing: 18)
+        detail.widthAnchor.constraint(equalToConstant: 424).isActive = true
+        QSUI.pin(body, to: root, inset: 28)
+        window.contentView = root
+    }
+    #endif
 
     // MARK: - Show
 
@@ -226,7 +263,11 @@ class PermissionOnboardingController: NSWindowController {
         spinner?.isHidden = false
         spinner?.startAnimation(nil)
         checkmark?.isHidden = true
+        #if QUICKSHOT
+        statusLabel?.stringValue = "Capture access has not been verified."
+        #else
         statusLabel?.stringValue = L("Screen Recording not yet granted")
+        #endif
         statusLabel?.textColor = .secondaryLabelColor
         actionButton?.isHidden = false
         continueButton?.isHidden = true
@@ -275,7 +316,11 @@ class PermissionOnboardingController: NSWindowController {
         spinner?.stopAnimation(nil)
         spinner?.isHidden = true
         checkmark?.isHidden = false
+        #if QUICKSHOT
+        statusLabel?.stringValue = "Access detected. Trying the capture will verify it."
+        #else
         statusLabel?.stringValue = L("Screen Recording granted!")
+        #endif
         statusLabel?.textColor = .systemGreen
         actionButton?.isHidden = true
         continueButton?.isHidden = false
@@ -298,7 +343,11 @@ class PermissionOnboardingController: NSWindowController {
             NSWorkspace.shared.open(url)
         }
 
+        #if QUICKSHOT
+        statusLabel?.stringValue = "Enable QuickShot, then try a capture. macOS may require a restart."
+        #else
         statusLabel?.stringValue = L("Enable macshot, then try taking a screenshot")
+        #endif
     }
 
     @objc private func continueClicked() {

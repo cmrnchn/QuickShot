@@ -131,6 +131,7 @@ class OverlayWindowController {
     private var overlayView: OverlayView?
     private var rootView: ScreenshotOverlayRootView?
     private var overlayWindow: OverlayWindow?
+    private var ocrRequests = OCRRequestGate()
     private var shareDelegate: SharePickerDelegate?
     private var shareDismissTime: Date = .distantPast
     var windowNumber: CGWindowID {
@@ -430,6 +431,7 @@ class OverlayWindowController {
     /// what makes the next capture instant, since WindowServer's per-window
     /// composition cache survives `orderOut`).
     func dismiss() {
+        ocrRequests.cancel()
         saveSelectionIfNeeded()
         overlayView?.reset()
         overlayView?.screenshotImage = nil
@@ -452,6 +454,7 @@ class OverlayWindowController {
     /// (display added/removed), or app shutdown. After this the controller is
     /// dead and a new one must be constructed.
     func tearDown() {
+        ocrRequests.cancel()
         overlayView?.reset()
         overlayView?.overlayDelegate = nil
         overlayWindow?.contentView = nil
@@ -587,6 +590,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidConfirm() {
+        guard !ocrRequests.isActive else { return }
         // Snapshot post-processing config before dismissing (view will be torn down)
         let hasEffects = overlayView?.effectsActive ?? false
         let effectsCfg = overlayView?.effectsConfig ?? ImageEffectsConfig()
@@ -654,6 +658,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestPin() {
+        guard !ocrRequests.isActive else { return }
         guard var image = captureRegion() else { return }
         let annotationData = currentAnnotationDataForHistory()
         image = applyBeautifyIfNeeded(image) ?? image
@@ -663,25 +668,32 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestOCR() {
-        guard let image = captureRegion() else { return }
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        guard let request = ocrRequests.begin() else { return }
+        overlayView?.beginOCRProcessing()
+        guard let image = captureRegion(),
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            _ = ocrRequests.finish(request)
+            overlayView?.failOCRProcessing(L("Could not prepare the selected area for text recognition. Try selecting it again."))
             return
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
             VisionOCR.performTextAndQRCodeRecognition(cgImage: cgImage) { [weak self] result in
-                guard let self = self else { return }
-                let capturedImage = image  // capture before dismiss
                 DispatchQueue.main.async {
+                    // Vision may finish after Escape or after this pooled
+                    // controller has begun another session. Only its owner may
+                    // dismiss the overlay or publish a clipboard result.
+                    guard let self, self.ocrRequests.finish(request) else { return }
                     self.playCopySound()
                     self.dismiss()
-                    self.overlayDelegate?.overlayDidRequestOCR(self, result: result, image: capturedImage)
+                    self.overlayDelegate?.overlayDidRequestOCR(self, result: result, image: image)
                 }
             }
         }
     }
 
     func overlayViewDidRequestUpload() {
+        guard !ocrRequests.isActive else { return }
         #if !OFFLINE
         guard var image = captureRegion() else { return }
         let annotationData = currentAnnotationDataForHistory()
@@ -693,6 +705,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestShare(anchorView: NSView?) {
+        guard !ocrRequests.isActive else { return }
         // Prevent re-entry: if a share session is active or was just dismissed, ignore
         if shareDelegate != nil { return }
         if Date().timeIntervalSince(shareDismissTime) < 0.5 {
@@ -752,10 +765,12 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestEnterRecordingMode() {
+        guard !ocrRequests.isActive else { return }
         enterRecordingMode()
     }
 
     func overlayViewDidRequestStartRecording(rect: NSRect) {
+        guard !ocrRequests.isActive else { return }
         // Convert overlay-local rect to screen coordinates
         let screenRect = NSRect(
             x: screen.frame.minX + rect.minX,
@@ -776,6 +791,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestScrollCapture(rect: NSRect) {
+        guard !ocrRequests.isActive else { return }
         let screenRect = NSRect(
             x: screen.frame.minX + rect.minX,
             y: screen.frame.minY + rect.minY,
@@ -835,6 +851,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestDetach() {
+        guard !ocrRequests.isActive else { return }
         guard let view = overlayView else { return }
         let sel = view.selectionRect
 
@@ -893,6 +910,7 @@ extension OverlayWindowController: OverlayViewDelegate {
 
     @available(macOS 14.0, *)
     func overlayViewDidRequestRemoveBackground() {
+        guard !ocrRequests.isActive else { return }
         let appName = resolvedAppName()
         guard var image = captureRegion() else { return }
         image = applyBeautifyIfNeeded(image) ?? image
@@ -968,6 +986,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestQuickSave() {
+        guard !ocrRequests.isActive else { return }
         let appName = resolvedAppName()
         // Snapshot post-processing config before dismissing
         let hasEffects = overlayView?.effectsActive ?? false
@@ -1036,6 +1055,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestFileSave() {
+        guard !ocrRequests.isActive else { return }
         let appName = resolvedAppName()
         guard let image = captureImageForSave() else {
             dismiss()
@@ -1059,6 +1079,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestSave() {
+        guard !ocrRequests.isActive else { return }
         switch SaveActionPreference.current {
         case .saveToFolder:
             overlayViewDidRequestFileSave()
@@ -1068,6 +1089,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestSaveAs() {
+        guard !ocrRequests.isActive else { return }
         guard let image = captureImageForSave() else { return }
 
         ImageSaveService.showSavePanel(
@@ -1143,4 +1165,23 @@ private class SharePickerDelegate: NSObject, NSSharingServicePickerDelegate {
             onDismiss()
         }
     }
+}
+
+/// A result belongs to one request in one pooled-overlay session. Cancellation
+/// invalidates it without waiting for an uninterruptible Vision request.
+nonisolated struct OCRRequestGate {
+    private var active: UUID?
+    var isActive: Bool { active != nil }
+    mutating func begin() -> UUID? {
+        guard active == nil else { return nil }
+        let token = UUID()
+        active = token
+        return token
+    }
+    mutating func finish(_ token: UUID) -> Bool {
+        guard active == token else { return false }
+        active = nil
+        return true
+    }
+    mutating func cancel() { active = nil }
 }

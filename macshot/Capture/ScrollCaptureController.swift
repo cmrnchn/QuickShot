@@ -8,7 +8,7 @@ import Vision
 ///
 /// - **`CGWindowListCreateImage`** for on-demand frame capture — each grab is a
 ///   complete, compositor-finished snapshot. No stream management, no stale frames.
-/// - **TIFF byte-by-byte comparison** — two consecutive identical TIFF representations
+/// - **Direct visible-pixel comparison** — two consecutive identical pixel buffers
 ///   = content has truly stopped rendering. Zero tolerance, no false positives.
 /// - **Timer-driven `captureAndCompare`** on a dedicated serial queue — consistent
 ///   timing, no main-thread contention.
@@ -70,7 +70,6 @@ final class ScrollCaptureController {
     // Frame state
     private var shotA: CGImage?          // previous frame
     private var shotB: CGImage?          // current frame
-    private var lastComparedTIFF: Data?  // TIFF of last settled frame for byte comparison
     private var mergedImage: CGImage?    // accumulated stitched result
     private var headerHeight: Int = 0    // frozen header height in pixels
     private var headerDetectionDone: Bool = false
@@ -153,9 +152,8 @@ final class ScrollCaptureController {
         guard !isCancelled else { return }
 
         isActive = true
-        shotA = nil
+        shotA = firstFrame
         shotB = nil
-        lastComparedTIFF = nil
         mergedImage = firstFrame
         headerHeight = 0
         headerDetectionDone = false
@@ -315,45 +313,34 @@ final class ScrollCaptureController {
         return image
     }
 
-    /// Captures a settled frame: grabs frames until two consecutive TIFF representations
+    /// Captures a settled frame: grabs frames until two consecutive pixel buffers
     /// match byte-for-byte. Used for initial capture and manual scroll mode.
-    private func captureSettledFrame() async -> CGImage? {
-        var previousTIFF: Data? = nil
+    private func captureSettledFrame(requireStable: Bool = false) async -> CGImage? {
         var previousCG: CGImage? = nil
-        var waitNs: UInt64 = 10_000_000  // 10ms
+        var waitNs: UInt64 = 20_000_000
 
         for _ in 0..<30 {
-            guard !isCancelled else { return nil }
+            guard !isCancelled, !Task.isCancelled else { return nil }
             guard let cg = captureFrame() else {
                 try? await Task.sleep(nanoseconds: 30_000_000)
                 continue
             }
-
-            let tiffData: Data? = await withCheckedContinuation { cont in
-                captureQueue.async {
-                    let bitmapRep = NSBitmapImageRep(cgImage: cg)
-                    cont.resume(returning: bitmapRep.tiffRepresentation)
+            if let previous = previousCG {
+                let equal = await withCheckedContinuation { cont in
+                    captureQueue.async {
+                        cont.resume(returning: ScrollFrameAnalyzer.pixelsEqual(current: cg, previous: previous))
+                    }
                 }
-            }
-            guard !isCancelled else { return nil }
-            guard let currentTIFF = tiffData else {
-                try? await Task.sleep(nanoseconds: waitNs)
-                waitNs = min(waitNs * 3 / 2, 80_000_000)
-                continue
+                guard !isCancelled, !Task.isCancelled else { return nil }
+                if equal { return cg }
             }
 
-            if let prevTIFF = previousTIFF, currentTIFF == prevTIFF {
-                lastComparedTIFF = currentTIFF
-                return cg
-            }
-
-            previousTIFF = currentTIFF
             previousCG = cg
             try? await Task.sleep(nanoseconds: waitNs)
             waitNs = min(waitNs * 3 / 2, 80_000_000)
         }
 
-        return previousCG
+        return requireStable ? nil : previousCG
     }
 
     // MARK: - Auto-scroll
@@ -439,50 +426,14 @@ final class ScrollCaptureController {
     }
 
     /// The core capture-and-compare cycle.
-    /// Waits for pixel-perfect settlement via TIFF comparison, then computes the scroll
+    /// Waits for pixel-perfect settlement via pixel comparison, then computes the scroll
     /// offset via Vision and merges new content into the accumulated image.
     /// Returns true if a match was found, false if no shift detected.
     private func captureAndCompare() async -> Bool {
         // Initial delay for scroll animation to begin
         try? await Task.sleep(nanoseconds: 50_000_000)  // 50ms
 
-        // Wait for settlement: poll frames until two consecutive TIFFs match
-        var previousTIFF: Data? = nil
-        var settledCG: CGImage? = nil
-        var waitNs: UInt64 = 12_000_000
-
-        for _ in 0..<30 {
-            guard isActive else { return false }
-
-            guard let cg = captureFrame() else {
-                try? await Task.sleep(nanoseconds: 30_000_000)
-                continue
-            }
-
-            let tiffData: Data? = await withCheckedContinuation { cont in
-                captureQueue.async {
-                    let bitmapRep = NSBitmapImageRep(cgImage: cg)
-                    cont.resume(returning: bitmapRep.tiffRepresentation)
-                }
-            }
-            guard let currentTIFF = tiffData else {
-                try? await Task.sleep(nanoseconds: waitNs)
-                waitNs = min(waitNs * 3 / 2, 80_000_000)
-                continue
-            }
-
-            if let prevTIFF = previousTIFF, currentTIFF == prevTIFF {
-                settledCG = cg
-                lastComparedTIFF = currentTIFF
-                break
-            }
-
-            previousTIFF = currentTIFF
-            try? await Task.sleep(nanoseconds: waitNs)
-            waitNs = min(waitNs * 3 / 2, 80_000_000)
-        }
-
-        guard let currentFrame = settledCG else { return false }
+        guard let currentFrame = await captureSettledFrame(requireStable: true), isActive, !Task.isCancelled else { return false }
         guard let previousFrame = shotA ?? mergedImage?.cropping(to: CGRect(
             x: 0, y: 0, width: currentFrame.width, height: currentFrame.height
         )) else {
@@ -497,7 +448,6 @@ final class ScrollCaptureController {
 
         // Compute offset via Vision
         guard let offset = visionShift(current: currentFrame, previous: previousFrame) else {
-            shotA = currentFrame
             consecutiveZeroShifts += 1
             if hasScrolledOnce && consecutiveZeroShifts >= maxZeroShiftsBeforeStop {
                 stopSession()
@@ -506,18 +456,11 @@ final class ScrollCaptureController {
         }
 
         let offsetPx = Int(round(offset))
-        guard offsetPx > 0 else {
-            shotA = currentFrame
-            return false
-        }
+        guard offsetPx > 0 else { return false }
 
-        // Need minimum shift to avoid noise
-        let minShift = currentFrame.height / 10
-        if offsetPx < minShift {
-            // Don't update shotA — let shifts accumulate
-            return false
-        }
-
+        // This is a settled frame: preserve even a short final scroll at the
+        // bottom of a page. The manual in-motion path still accumulates tiny
+        // movements to avoid repeatedly stitching animation samples.
         consecutiveZeroShifts = 0
         hasScrolledOnce = true
 
@@ -526,14 +469,12 @@ final class ScrollCaptureController {
             detectHeader(current: currentFrame, previous: previousFrame, shiftPx: offsetPx)
         }
 
-        // Use Vision's offset directly — pixel refinement can worsen it on
-        // low-contrast / dark-themed content. Bias by -1px so strips overlap by
-        // 1 extra row: the newer frame overwrites that row, hiding any sub-pixel
-        // rendering differences at the seam boundary.
-        let safeOffset = max(1, offsetPx - 1)
+        // Retain every measured row; subtracting a row per strip steadily
+        // shortens the page and breaks continuity at subsequent seams.
+        let safeOffset = offsetPx
 
         // Incremental stitch: merge new content into mergedImage
-        mergeNewContent(currentFrame: currentFrame, offsetPx: safeOffset)
+        guard mergeNewContent(currentFrame: currentFrame, offsetPx: safeOffset) else { return false }
 
         shotA = currentFrame
         stripCount += 1
@@ -547,44 +488,15 @@ final class ScrollCaptureController {
 
     /// Merges the newly-scrolled content from `currentFrame` into `mergedImage`.
     /// Only the new rows (below the overlap region) are appended.
-    private func mergeNewContent(currentFrame: CGImage, offsetPx: Int) {
-        guard let existing = mergedImage else {
-            mergedImage = currentFrame
-            return
-        }
-
-        let w = currentFrame.width
-        let existingH = existing.height
-        let newRows = offsetPx  // pixels of new content
-        guard newRows > 0, newRows <= currentFrame.height else { return }
-
-        let totalH = existingH + newRows
-
-        let cs = existing.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        guard let ctx = CGContext(data: nil, width: w, height: totalH,
-                                  bitsPerComponent: 8, bytesPerRow: w * 4,
-                                  space: cs, bitmapInfo: bitmapInfo) else { return }
-
-        // Draw existing image at the top (CGContext: bottom-left origin, so top = highest y)
-        ctx.draw(existing, in: CGRect(x: 0, y: newRows, width: w, height: existingH))
-
-        if headerDetectionDone && headerHeight > 0 {
-            // Sticky header detected: only append the bottom newRows pixels.
-            let stripY = currentFrame.height - newRows
-            if let strip = currentFrame.cropping(to: CGRect(
-                x: 0, y: stripY, width: w, height: newRows)) {
-                ctx.draw(strip, in: CGRect(x: 0, y: 0, width: w, height: newRows))
-            }
-        } else {
-            // No header: draw full current frame with natural overlap.
-            ctx.draw(currentFrame, in: CGRect(x: 0, y: 0, width: w, height: currentFrame.height))
-        }
-
-        guard let merged = ctx.makeImage() else { return }
+    @discardableResult
+    private func mergeNewContent(currentFrame: CGImage, offsetPx: Int) -> Bool {
+        guard let existing = mergedImage,
+              let merged = ScrollFrameAnalyzer.appendedImage(existing: existing, current: currentFrame,
+                offsetPx: offsetPx, preserveHeader: headerDetectionDone && headerHeight > 0) else { return false }
         mergedImage = merged
         stitchedImage = merged
-        stitchedPixelSize = CGSize(width: CGFloat(w), height: CGFloat(totalH))
+        stitchedPixelSize = CGSize(width: CGFloat(merged.width), height: CGFloat(merged.height))
+        return true
     }
 
     private func stopAutoScroll() {
@@ -619,7 +531,7 @@ final class ScrollCaptureController {
     private func onManualScrollEvent() {
         guard isActive else { return }
 
-        // After scrolling stops, do a final settled capture (TIFF comparison)
+        // After scrolling stops, do a final settled capture (pixel comparison)
         settlementTimer?.invalidate()
         settlementTimer = Timer.scheduledTimer(withTimeInterval: settlementInterval, repeats: false) { [weak self] _ in
             guard let self = self else { return }
@@ -627,7 +539,7 @@ final class ScrollCaptureController {
         }
 
         // During scrolling, grab and process frames immediately at a fixed interval —
-        // no TIFF settlement. This ensures we capture content continuously even with
+        // no pixel settlement. This ensures we capture content continuously even with
         // small selection areas where a single scroll gesture can move past the entire
         // viewport.
         let now = ProcessInfo.processInfo.systemUptime
@@ -637,7 +549,7 @@ final class ScrollCaptureController {
         grabAndProcess()
     }
 
-    /// Immediate frame grab + process during active scrolling. No TIFF settlement —
+    /// Immediate frame grab + process during active scrolling. No pixel settlement —
     /// just captures whatever is on screen right now and tries to stitch it.
     private func grabAndProcess() {
         guard isActive, !isCapturing else { return }
@@ -654,16 +566,10 @@ final class ScrollCaptureController {
             detectRightMargin(current: currentFrame, previous: previousFrame)
         }
 
-        guard let offset = visionShift(current: currentFrame, previous: previousFrame) else {
-            shotA = currentFrame
-            return
-        }
+        guard let offset = visionShift(current: currentFrame, previous: previousFrame) else { return }
 
         let offsetPx = Int(round(offset))
-        guard offsetPx > 0 else {
-            shotA = currentFrame
-            return
-        }
+        guard offsetPx > 0 else { return }
 
         let minShift = currentFrame.height / 10
         if offsetPx < minShift { return }
@@ -675,8 +581,8 @@ final class ScrollCaptureController {
             detectHeader(current: currentFrame, previous: previousFrame, shiftPx: offsetPx)
         }
 
-        let safeOffset = max(1, offsetPx - 1)
-        mergeNewContent(currentFrame: currentFrame, offsetPx: safeOffset)
+        let safeOffset = offsetPx
+        guard mergeNewContent(currentFrame: currentFrame, offsetPx: safeOffset) else { return }
 
         shotA = currentFrame
         stripCount += 1
@@ -686,7 +592,7 @@ final class ScrollCaptureController {
         onStripAdded?(stripCount)
     }
 
-    /// Final settled capture after scrolling stops — uses full TIFF settlement.
+    /// Final settled capture after scrolling stops — uses full pixel settlement.
     private func settledCapture() async {
         guard isActive, !isCapturing else { return }
         isCapturing = true
@@ -700,30 +606,8 @@ final class ScrollCaptureController {
     /// Vision framework translational image registration.
     /// Crops out frozen header and/or scrollbar for more accurate results.
     private func visionShift(current: CGImage, previous: CGImage) -> CGFloat? {
-        var curImg = current
-        var prevImg = previous
-        let maxCropY = current.height / 5
-        let cropY = headerDetectionDone ? min(headerHeight, maxCropY) : 0
-        let cropW = current.width - rightMarginPx
-        let cropH = current.height - cropY
-        if cropY > 0 || rightMarginPx > 0 {
-            guard cropH > 20 && cropW > 20 else { return nil }
-            let cropRect = CGRect(x: 0, y: cropY, width: cropW, height: cropH)
-            guard let cc = current.cropping(to: cropRect),
-                  let pc = previous.cropping(to: cropRect) else { return nil }
-            curImg = cc
-            prevImg = pc
-        }
-
-        let request = VNTranslationalImageRegistrationRequest(targetedCGImage: prevImg)
-        let handler = VNImageRequestHandler(cgImage: curImg, options: [:])
-        guard (try? handler.perform([request])) != nil,
-              let obs = request.results?.first as? VNImageTranslationAlignmentObservation else { return nil }
-        // Vision returns a degenerate transform when registration fails on
-        // blank, dark or repetitive content. The caller rounds this into an
-        // Int, which traps on a non-finite value.
-        let shift = obs.alignmentTransform.ty
-        return ScrollFrameAnalyzer.validatedVerticalShift(shift, frameHeight: curImg.height)
+        ScrollFrameAnalyzer.registeredVerticalShift(current: current, previous: previous,
+            headerHeight: headerDetectionDone ? headerHeight : 0, rightMarginPx: rightMarginPx)
     }
 
     // MARK: - Scrollbar detection

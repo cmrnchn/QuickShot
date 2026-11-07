@@ -239,12 +239,17 @@ final class BuildVariantTests: XCTestCase {
 
     func testTheVariantIsSelfConsistent() {
         XCTAssertFalse(BuildVariant.displayName.isEmpty)
+        #if QUICKSHOT
+        XCTAssertEqual(BuildVariant.displayName, "QuickShot")
+        XCTAssertFalse(BuildVariant.isOffline)
+        #else
         if BuildVariant.isOffline {
             XCTAssertTrue(BuildVariant.displayName.lowercased().contains("offline"),
                           "the offline build should say so in its name")
         } else {
             XCTAssertFalse(BuildVariant.displayName.lowercased().contains("offline"))
         }
+        #endif
     }
 
     func testUploadSettingsOnlyExistInTheOnlineBuild() {

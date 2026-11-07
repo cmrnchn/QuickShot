@@ -45,9 +45,14 @@ class ScreenCaptureManager {
     /// Pre-warm the shareable content cache so the next capture is instant.
     /// Call this when the menu bar opens or a hotkey is pressed — before the actual capture starts.
     static func prewarm() {
+        // Clipboard-only use must never enumerate capture content. SCK can
+        // display an authorization dialog even during this speculative warm-up.
+        #if !QUICKSHOT
+        guard CGPreflightScreenCaptureAccess() else { return }
         Task {
             _ = try? await shareableContent()
         }
+        #endif
     }
 
     /// Synchronous WindowServer snapshot used by global hotkeys before macshot

@@ -39,7 +39,11 @@ class RecordingHUDPanel: NSPanel {
         containerView.wantsLayer = true
         containerView.layer?.cornerRadius = cornerRadius
         containerView.panel = self
+        #if QUICKSHOT
+        containerView.layer?.backgroundColor = QSTheme.linen.withAlphaComponent(0.96).cgColor
+        #else
         containerView.layer?.backgroundColor = ToolbarLayout.bgColor.withAlphaComponent(0.94).cgColor
+        #endif
         containerView.layer?.borderWidth = 0.5
         containerView.layer?.borderColor = ToolbarLayout.iconColor.withAlphaComponent(0.1).cgColor
         contentView = containerView
@@ -56,7 +60,11 @@ class RecordingHUDPanel: NSPanel {
         stopButton.bezelStyle = .regularSquare
         stopButton.isBordered = false
         stopButton.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: "Stop")
+        #if QUICKSHOT
+        stopButton.contentTintColor = .labelColor
+        #else
         stopButton.contentTintColor = ToolbarLayout.iconColor
+        #endif
         stopButton.imageScaling = .scaleProportionallyDown
         stopButton.target = self
         stopButton.action = #selector(stopClicked)
@@ -69,7 +77,11 @@ class RecordingHUDPanel: NSPanel {
     private func setupPauseButton() {
         pauseButton.bezelStyle = .regularSquare
         pauseButton.isBordered = false
+        #if QUICKSHOT
+        pauseButton.contentTintColor = .labelColor
+        #else
         pauseButton.contentTintColor = ToolbarLayout.iconColor
+        #endif
         pauseButton.imageScaling = .scaleProportionallyDown
         pauseButton.target = self
         pauseButton.action = #selector(pauseClicked)
@@ -87,7 +99,11 @@ class RecordingHUDPanel: NSPanel {
         containerView.addSubview(recordDot)
 
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        #if QUICKSHOT
+        timeLabel.textColor = .labelColor
+        #else
         timeLabel.textColor = ToolbarLayout.iconColor
+        #endif
         timeLabel.isBezeled = false
         timeLabel.drawsBackground = false
         timeLabel.isEditable = false
@@ -98,7 +114,11 @@ class RecordingHUDPanel: NSPanel {
         let cfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
         dragHandle.image = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "Drag")?
             .withSymbolConfiguration(cfg)
+        #if QUICKSHOT
+        dragHandle.contentTintColor = NSColor.secondaryLabelColor
+        #else
         dragHandle.contentTintColor = ToolbarLayout.iconColor.withAlphaComponent(0.35)
+        #endif
         dragHandle.imageScaling = .scaleProportionallyDown
         containerView.addSubview(dragHandle)
     }
@@ -206,6 +226,17 @@ class RecordingHUDPanel: NSPanel {
 // MARK: - Container view (drag handle + hover effects)
 
 private class HUDContainerView: NSView {
+    #if QUICKSHOT
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = QSTheme.linen.withAlphaComponent(0.96).cgColor
+            layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
+        }
+        needsDisplay = true
+    }
+    #endif
+
     weak var panel: RecordingHUDPanel?
     private var dragOffset: NSPoint = .zero  // offset from panel origin to mouse at drag start
     private var isDragging = false

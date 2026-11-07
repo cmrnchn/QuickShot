@@ -5,7 +5,7 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
     var discardDecision: (String) -> Bool = QSUI.canDiscard
     private let coordinator: QSCoordinator
     private let workspace = NSView()
-    private let status = QSUI.label("Stored on this Mac · ⌥V")
+    private let status = QSUI.label("Stored on this Mac · ⌘⇧V")
     private var displayedID: UUID?
     private var activeTextView: ScopedUndoTextView?
     private var activeOriginal = ""
@@ -13,18 +13,23 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
     private var retainedPreviewWindows: [NSWindow] = []
     init(coordinator: QSCoordinator) {
         self.coordinator = coordinator
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "QuickShot · Capture. Collect. Act."; window.minSize = NSSize(width: 800, height: 640); window.isReleasedWhenClosed = false
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "QuickShot · Capture. Collect. Act."; window.minSize = NSSize(width: 820, height: 620); window.isReleasedWhenClosed = false
         super.init(window: window); window.delegate = self; window.center()
         window.contentView = QSBackgroundView(frame: window.contentView!.bounds)
         let navigation = QSUI.stack([
             QSButton("Clipboard & actions", symbol: "doc.on.clipboard") { [weak self] in guard let self, self.canLeaveWorkspace() else { return }; self.workflowView = nil; self.displayedID = nil; self.renderSelection() },
+            NSView(),
+            QSButton("Clipboard shelf", symbol: "square.stack") { [weak coordinator] in coordinator?.showShelf() },
             QSButton("Capture", symbol: "viewfinder") { [weak self] in self?.window?.orderOut(nil); (NSApp.delegate as? AppDelegate)?.perform(NSSelectorFromString("captureScreen")) },
             QSButton("Custom workflows", symbol: "arrow.triangle.branch") { [weak self] in self?.showWorkflows() },
             QSButton("Clipboard settings", symbol: "gearshape") { [weak coordinator] in coordinator?.showSettings() }
         ], vertical: false)
-        let shelf = QSClipboardShelfView(coordinator: coordinator)
-        let body = QSUI.stack([QSUI.wrapped(navigation), QSUI.wrapped(workspace), shelf, QSUI.wrapped(status, inset: 10)], spacing: 0)
+        navigation.arrangedSubviews.compactMap { $0 as? NSButton }.forEach {
+            $0.setContentHuggingPriority(.required, for: .horizontal)
+            $0.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+        let body = QSUI.stack([QSUI.wrapped(navigation), QSUI.wrapped(workspace), QSUI.wrapped(status, inset: 10)], spacing: 0)
         for child in body.arrangedSubviews { child.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
         workspace.heightAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
         QSUI.pin(body, to: window.contentView!)
@@ -71,7 +76,7 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
             actions.addArrangedSubview(QSButton("Open editor") { [weak coordinator] in coordinator?.openImage(item) })
             for step in [QSWorkflowStep.ocr, .redact, .resize] { actions.addArrangedSubview(QSButton(step == .ocr ? "Extract text" : step == .redact ? "Redact" : "Resize") { [weak coordinator] in coordinator?.imageAction(step, item: item) }) }
         } else {
-            let text = ScopedUndoTextView(); textSession = text; text.isRichText = false; text.allowsUndo = true; text.font = .monospacedSystemFont(ofSize: 13, weight: .regular); text.string = item.text ?? item.files.map(\.path).joined(separator: "\n")
+            let text = ScopedUndoTextView(); textSession = text; text.isRichText = false; text.allowsUndo = true; text.font = .monospacedSystemFont(ofSize: 13, weight: .regular); text.string = item.text ?? item.files.map(\.path).joined(separator: "\n"); text.textContainerInset = NSSize(width: 14, height: 16); text.textColor = .labelColor; text.backgroundColor = .textBackgroundColor
             let scroll = NSScrollView(); scroll.documentView = text; scroll.hasVerticalScroller = true; text.isVerticallyResizable = true; text.textContainer?.widthTracksTextView = true; preview = scroll
             actions.addArrangedSubview(QSButton("Copy edited") { [weak self, weak coordinator, weak text] in guard let value = text?.string else { return }; do { let edited = try QSClipboardItem(text: value, source: "QuickShot edit"); coordinator?.record(edited); coordinator?.copy(edited, plain: true); self?.activeOriginal = value } catch { QSUI.error(error) } })
             actions.addArrangedSubview(QSButton("Plain text") { [weak coordinator] in coordinator?.copy(item, plain: true) })
@@ -93,9 +98,21 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
         preview.heightAnchor.constraint(greaterThanOrEqualToConstant: 230).isActive = true
         let buttons = actions.arrangedSubviews
         buttons.forEach { actions.removeArrangedSubview($0); $0.removeFromSuperview() }
-        let rows = stride(from: 0, to: buttons.count, by: 4).map { QSUI.stack(Array(buttons[$0..<min($0 + 4, buttons.count)]), vertical: false) }
-        let actionRows = QSUI.stack(rows)
-        let layout = QSUI.stack([heading, metadata, preview, actionRows]); preview.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
+        (buttons.first(where: { ($0 as? QSButton)?.title == "Copy edited" }) as? QSButton)?.isPrimary = true
+        let primary = QSUI.stack(Array(buttons.prefix(item.imageData == nil ? 3 : 2)), vertical: false, spacing: 6)
+        let secondary = QSUI.stack([QSUI.label(item.imageData == nil ? "Transform & actions" : "Image actions", size: 16, bold: true)] + Array(buttons.dropFirst(item.imageData == nil ? 3 : 2)) + [NSView()], spacing: 10)
+        let inspector = QSUI.wrapped(secondary, inset: 18)
+        inspector.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        QSUI.surface(inspector, color: QSTheme.linen)
+        let document = QSUI.stack([heading, metadata, preview, QSUI.label("Stored locally · Original preserved", size: 11)], spacing: 12)
+        preview.widthAnchor.constraint(equalTo: document.widthAnchor).isActive = true
+        let paper = QSUI.wrapped(document, inset: 20)
+        QSUI.surface(paper, color: NSColor.textBackgroundColor)
+        let content = QSUI.stack([paper, inspector], vertical: false, spacing: 0)
+        [paper, inspector].forEach { $0.heightAnchor.constraint(equalTo: content.heightAnchor).isActive = true }
+        let commandRow = QSUI.stack([QSUI.label(item.imageData == nil ? "Text editor" : "Image", size: 16, bold: true), NSView(), primary], vertical: false)
+        let layout = QSUI.stack([commandRow, content], spacing: 12)
+        [commandRow, content].forEach { $0.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true }
         mount(layout)
         activeTextView = textSession; activeOriginal = textSession?.string ?? ""
     }

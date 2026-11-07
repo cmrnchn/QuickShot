@@ -2,12 +2,14 @@ import Cocoa
 import XCTest
 
 final class QuickShotHistoryShelfTests: XCTestCase {
-    func testShelfUsesWholeVisibleScreenAndLargerPreviewArea() {
+    func testShelfIsCompactAndFloatsAboveScreenEdge() {
         let visible = NSRect(x: 100, y: 50, width: 1512, height: 900)
         let frame = QSHistoryLayout.frame(in: visible)
-        XCTAssertEqual(frame.width, visible.width); XCTAssertEqual(frame.minX, visible.minX)
-        XCTAssertEqual(frame.minY, visible.minY); XCTAssertGreaterThanOrEqual(frame.height, 380)
-        XCTAssertLessThanOrEqual(frame.maxY, visible.maxY)
+        XCTAssertLessThanOrEqual(frame.width, 1000)
+        XCTAssertLessThanOrEqual(frame.height, 244)
+        XCTAssertEqual(frame.midX, visible.midX)
+        XCTAssertGreaterThan(frame.minY, visible.minY)
+        XCTAssertTrue(visible.contains(frame))
     }
     func testImageOCRIsSearchableWithoutChangingImageType() throws {
         var item = try QSClipboardItem(text: "image fixture")

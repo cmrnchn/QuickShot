@@ -77,13 +77,19 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         // would take the app down rather than open the editor.
         let screenFrame = NSScreen.preferredVisibleFrame
 
+        #if QUICKSHOT
+        let minW: CGFloat = 820
+        let editorHeaderHeight: CGFloat = 48
+        #else
         let minW: CGFloat = 800
+        let editorHeaderHeight: CGFloat = 32
+        #endif
         let minH: CGFloat = 400
         let maxW = screenFrame.width * 0.9
         let maxH = screenFrame.height * 0.9
         // Add space for top bar (32), bottom toolbar (44), options row (40), right toolbar (46), padding
         let chromeW: CGFloat = 46 + 60    // right toolbar + horizontal padding
-        let chromeH: CGFloat = 32 + 44 + 40 + 40  // top bar + bottom toolbar + options row + padding
+        let chromeH: CGFloat = editorHeaderHeight + 44 + 40 + 40  // top bar + bottom toolbar + options row + padding
         let winW = min(maxW, max(minW, imgSize.width + chromeW))
         let winH = min(maxH, max(minH, imgSize.height + chromeH))
 
@@ -126,14 +132,18 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         // The scroll view is inset from the top by the top bar height (32pt) so the
         // scrollbar and content don't go behind the top bar. Bottom/right toolbars
         // are handled via content insets since their sizes are dynamic.
-        let topBarHeight: CGFloat = 32
+        let topBarHeight: CGFloat = editorHeaderHeight
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: winW, height: winH - topBarHeight))
         scrollView.autoresizingMask = [.width, .height]
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
+        #if QUICKSHOT
+        scrollView.backgroundColor = QSTheme.linen
+        #else
         scrollView.backgroundColor = NSColor(white: 0.15, alpha: 1.0)
+        #endif
         // We handle magnification ourselves in OverlayView.scrollWheel/magnify
         // to avoid NSScrollView's internal elastic physics at the zoom boundary.
         // Setting allowsMagnification=false prevents NSScrollView from fighting our zoom.
@@ -161,7 +171,7 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         container.addSubview(scrollView)
 
         // Top bar — real NSView pinned to top of container
-        let topBar = EditorTopBarView(frame: NSRect(x: 0, y: winH - 32, width: winW, height: 32))
+        let topBar = EditorTopBarView(frame: NSRect(x: 0, y: winH - editorHeaderHeight, width: winW, height: editorHeaderHeight))
         topBar.overlayView = view
         container.addSubview(topBar)
         self.topBar = topBar

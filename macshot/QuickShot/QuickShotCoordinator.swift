@@ -20,7 +20,6 @@ final class QSCoordinator: NSObject {
     private var ocrTask: Task<Void, Never>?
     private var failedOCR = Set<UUID>()
     private var shelfWindow: QSWindowController?
-    private let prompt = QSCopyPromptController()
     private var imageTask: Task<Void, Never>?
     private var workflowTask: Task<Void, Never>?
     var onWorkflowsChanged: (() -> Void)?
@@ -32,8 +31,8 @@ final class QSCoordinator: NSObject {
         store = QSClipboardStore(directory: self.directory.appendingPathComponent("Clipboard")); workflowStore = QSWorkflowStore(directory: self.directory)
         self.pasteboard = pasteboard
         monitor = QSClipboardMonitor(pasteboard: pasteboard)
-        super.init(); prompt.coordinator = self
-        monitor.onItem = { [weak self] item in self?.record(item, showPrompt: true) }
+        super.init()
+        monitor.onItem = { [weak self] item in self?.record(item) }
         monitor.onError = { [weak self] message in self?.report(message) }
     }
     func start() {
@@ -46,13 +45,13 @@ final class QSCoordinator: NSObject {
         }
         if !UserDefaults.standard.bool(forKey: "qsRetentionNoticeSeen") {
             let alert = NSAlert(); alert.messageText = "QuickShot clipboard history"
-            alert.informativeText = "QuickShot keeps copied text and images on this Mac. Password-manager concealed items are skipped, but ordinary text can still include secrets. Pause monitoring or exclude apps in Clipboard Settings. Nothing is uploaded."
+            alert.informativeText = "QuickShot keeps copied text and images on this Mac. Password-manager concealed items are skipped, but ordinary text can still include secrets. Pause monitoring or exclude apps in Clipboard Settings. Uploads happen only when you choose an upload action."
             alert.addButton(withTitle: "Continue"); alert.runModal(); UserDefaults.standard.set(true, forKey: "qsRetentionNoticeSeen")
         }
         monitor.start()
     }
-    func drain() async { monitor.stop(); prompt.close(); workflowTask?.cancel(); imageTask?.cancel(); ocrTask?.cancel(); await ocrTask?.value; await workflowTask?.value; await imageTask?.value; while pendingWrites > 0 { await Task.yield() }; await store.drain() }
-    func record(_ item: QSClipboardItem, showPrompt: Bool = false, selectResult: Bool = false) {
+    func drain() async { monitor.stop(); workflowTask?.cancel(); imageTask?.cancel(); ocrTask?.cancel(); await ocrTask?.value; await workflowTask?.value; await imageTask?.value; while pendingWrites > 0 { await Task.yield() }; await store.drain() }
+    func record(_ item: QSClipboardItem, selectResult: Bool = false) {
         guard pendingWrites < 32, queuedClipboardBytes <= 67_108_864 - item.byteCount else { report("Clipboard history is busy. This item was skipped; the system clipboard is unchanged."); return }
         queuedClipboardBytes += item.byteCount
         pendingWrites += 1
@@ -62,9 +61,6 @@ final class QSCoordinator: NSObject {
                 self.items = try await self.store.insert(item)
                 if self.selected == nil || selectResult { self.selected = self.items.first { $0.hash == item.hash && $0.kind == item.kind } }
                 self.refresh(); self.scheduleOCR()
-                let defaults = UserDefaults.standard
-                let types = defaults.stringArray(forKey: "qsPromptTypes") ?? ["script", "image", "json", "url"]
-                if showPrompt, !defaults.bool(forKey: "qsPromptsDisabled"), types.contains(item.kind.rawValue) { self.prompt.show(self.items.first { $0.hash == item.hash && $0.kind == item.kind } ?? item) }
             } catch { self.report(error.localizedDescription) }
         }
     }
@@ -264,17 +260,20 @@ extension QSCoordinator {
         guard p.runModal() == .OK, let url = p.url else { throw CancellationError() }; return url
     }
     func showSettings() {
+        #if QUICKSHOT
+        SettingsWindowController.requestedQuickShotTab = "clipboard"
+        (NSApp.delegate as? AppDelegate)?.perform(NSSelectorFromString("openSettings"))
+        return
+        #endif
         let a = NSAlert(); a.messageText = "Clipboard settings"
         let pause = NSButton(checkboxWithTitle: "Pause clipboard monitoring", target: nil, action: nil); pause.state = monitor.paused ? .on : .off
-        let prompts = NSButton(checkboxWithTitle: "Show copy prompts", target: nil, action: nil); prompts.state = UserDefaults.standard.bool(forKey: "qsPromptsDisabled") ? .off : .on
-        let types = NSTextField(string: (UserDefaults.standard.stringArray(forKey: "qsPromptTypes") ?? ["script", "image", "json", "url"]).joined(separator: ","))
         let excluded = NSTextField(string: monitor.excludedApps.sorted().joined(separator: ","))
         let bytes = items.filter(\.pinned).reduce(0) { $0 + $1.byteCount }
-        let stack = QSUI.stack([pause, prompts, QSUI.field("Prompt content types (comma separated)", types), QSUI.field("Excluded application bundle IDs (comma separated)", excluded), QSUI.label("Pinned storage: \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))\nConfigure Clipboard History shortcut in the app’s Preferences → General hotkeys.", size: 12)])
+        let stack = QSUI.stack([pause, QSUI.field("Excluded application bundle IDs (comma separated)", excluded), QSUI.label("Pinned storage: \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))\nConfigure Clipboard History shortcut in the app’s Preferences → General hotkeys.", size: 12)])
         stack.frame = NSRect(x: 0, y: 0, width: 460, height: 240); a.accessoryView = stack; a.addButton(withTitle: "Save"); a.addButton(withTitle: "Cancel")
         if a.runModal() == .alertFirstButtonReturn {
             monitor.paused = pause.state == .on; monitor.excludedApps = Set(excluded.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
-            UserDefaults.standard.set(monitor.paused, forKey: "qsPaused"); UserDefaults.standard.set(Array(monitor.excludedApps), forKey: "qsExcludedApps"); UserDefaults.standard.set(prompts.state != .on, forKey: "qsPromptsDisabled"); UserDefaults.standard.set(types.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }, forKey: "qsPromptTypes")
+            UserDefaults.standard.set(monitor.paused, forKey: "qsPaused"); UserDefaults.standard.set(Array(monitor.excludedApps), forKey: "qsExcludedApps")
         }
     }
 }

@@ -3,6 +3,22 @@ import AppKit
 /// Visual language of the video editor: a dark, quiet studio surface where
 /// the recording is the brightest thing on screen.
 enum VideoEditorStyle {
+    #if QUICKSHOT
+    // Figma Linen chrome; semantic text follows the user's system appearance.
+    static var window: NSColor { QSTheme.linen }
+    static let panel = NSColor.windowBackgroundColor
+    static let panelRaised = NSColor.controlBackgroundColor
+    static var stage: NSColor { QSTheme.linen }
+    static let control = NSColor.controlBackgroundColor
+    static let controlHover = NSColor.labelColor.withAlphaComponent(0.08)
+    static let separator = NSColor.separatorColor.withAlphaComponent(0.5)
+    static let textPrimary = NSColor.labelColor
+    static let textSecondary = NSColor.secondaryLabelColor
+    static let textTertiary = NSColor.secondaryLabelColor.withAlphaComponent(0.8)
+    // Interaction guides must contrast against both light and dark surfaces.
+    static var accent: NSColor { .labelColor }
+    static var primaryFill: NSColor { QSTheme.ink }
+    #else
     static let window = NSColor(srgbRed: 0.075, green: 0.075, blue: 0.085, alpha: 1)
     static let panel = NSColor(srgbRed: 0.105, green: 0.105, blue: 0.118, alpha: 1)
     static let panelRaised = NSColor(srgbRed: 0.135, green: 0.135, blue: 0.15, alpha: 1)
@@ -15,6 +31,9 @@ enum VideoEditorStyle {
     static let textTertiary = NSColor(white: 1, alpha: 0.36)
 
     static var accent: NSColor { ToolbarLayout.accentColor }
+    static var primaryFill: NSColor { accent }
+
+    #endif
 
     // Timeline item colors.
     static let zoom = NSColor(srgbRed: 0.49, green: 0.40, blue: 1.0, alpha: 1)
@@ -135,13 +154,21 @@ final class VideoIconButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         if isActive {
+            #if QUICKSHOT
+            NSColor.labelColor.withAlphaComponent(0.12).setFill()
+            #else
             VideoEditorStyle.accent.withAlphaComponent(0.22).setFill()
+            #endif
             NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
         } else if hovering && isEnabled {
             VideoEditorStyle.controlHover.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
         }
+        #if QUICKSHOT
+        contentTintColor = !isEnabled ? VideoEditorStyle.textTertiary : (isActive ? .labelColor : tint)
+        #else
         contentTintColor = !isEnabled ? VideoEditorStyle.textTertiary : (isActive ? VideoEditorStyle.accent : tint)
+        #endif
         super.draw(dirtyRect)
     }
 }
@@ -277,10 +304,19 @@ final class InspectorCard: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
+        #if QUICKSHOT
+        layer?.backgroundColor = VideoEditorStyle.panelRaised.cgColor
+        #else
         layer?.backgroundColor = NSColor(white: 1, alpha: 0.045).cgColor
+        #endif
         layer?.cornerRadius = 10
         layer?.borderWidth = 1
+        #if QUICKSHOT
+        layer?.borderColor = VideoEditorStyle.separator.cgColor
+        layer?.borderWidth = 0.5
+        #else
         layer?.borderColor = NSColor(white: 1, alpha: 0.05).cgColor
+        #endif
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -298,6 +334,16 @@ final class InspectorCard: NSView {
             row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
         }
     }
+
+    #if QUICKSHOT
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = VideoEditorStyle.panelRaised.cgColor
+            layer?.borderColor = VideoEditorStyle.separator.cgColor
+        }
+    }
+    #endif
 
     required init?(coder: NSCoder) { fatalError() }
 }
@@ -505,3 +551,17 @@ extension NSColor {
         return VideoRGBA(Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), Double(c.alphaComponent))
     }
 }
+
+#if QUICKSHOT
+/// A layer-backed chrome surface that follows live system appearance changes.
+final class QSVideoChromeSurface: NSView {
+    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true }
+    required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = VideoEditorStyle.window.cgColor
+        }
+    }
+}
+#endif

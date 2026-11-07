@@ -195,7 +195,10 @@ enum ImageEncoder {
 
         var properties: [String: Any] = [:]
         if let q = lossyQuality {
-            properties[kCGImageDestinationLossyCompressionQuality as String] = q
+            // Apple's AVIF encoder rejects exactly 1.0 with
+            // kCMPhotoError_UnsupportedQuality. Use the verified 0.99 value
+            // for maximum quality; other codecs keep their full range.
+            properties[kCGImageDestinationLossyCompressionQuality as String] = type == "public.avif" ? min(q, 0.99) : q
         }
 
         CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)

@@ -754,6 +754,29 @@ class OverlayView: NSView {
         }
     }
     var autoEnterRecordingMode: Bool = false  // set by "Record Screen" menu — enters recording mode after selection
+    private(set) var isOCRProcessing = false
+
+    func beginOCRProcessing() {
+        commitTextFieldIfNeeded()
+        isOCRProcessing = true
+        showToolbars = false
+        PopoverHelper.dismiss()
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+    }
+
+    func failOCRProcessing(_ message: String) {
+        isOCRProcessing = false
+        showToolbars = true
+        showOverlayError(message)
+    }
+
+    private func consumeOCRProcessingKey(_ event: NSEvent) -> Bool {
+        guard isOCRProcessing else { return false }
+        if event.keyCode == 53 { overlayDelegate?.overlayViewDidCancel() }
+        return true
+    }
+
     var autoOCRMode: Bool = false  // set by "Capture OCR & QR" menu — triggers OCR immediately after selection
     var autoTranslateOverlayMode: Bool = false  // set by macshot://ocr-translate — OCR + translate + overlay after selection
     var autoTranslateOverlayLang: String?  // target language for autoTranslateOverlayMode (nil = saved default)
@@ -2269,6 +2292,21 @@ class OverlayView: NSView {
             if colorWheel.isVisible {
                 colorWheel.draw(currentColor: currentColor)
             }
+        }
+
+        if isOCRProcessing {
+            let text = L("Recognizing text… Esc to cancel") as NSString
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                .foregroundColor: NSColor.white,
+            ]
+            let size = text.size(withAttributes: attributes)
+            let rect = NSRect(x: bounds.midX - size.width / 2 - 14,
+                              y: bounds.maxY - size.height - 62,
+                              width: size.width + 28, height: size.height + 20)
+            NSColor.black.withAlphaComponent(0.82).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9).fill()
+            text.draw(at: NSPoint(x: rect.minX + 14, y: rect.minY + 10), withAttributes: attributes)
         }
 
         // Overlay error message
@@ -5147,6 +5185,15 @@ class OverlayView: NSView {
             isRecording: isRecording,
             isEditorMode: isEditorMode)
 
+        #if QUICKSHOT
+        // Explicit editor exports live in the header, with keyboard routes retained.
+        if isEditorMode {
+            rightButtons.removeAll { button in
+                switch button.action { case .copy, .save: return true; default: return false }
+            }
+        }
+        #endif
+
         // Create strip views if needed — add to chrome parent (window content) when in scroll view
         let parent = chromeParentView ?? self
         if bottomStripView == nil {
@@ -5594,6 +5641,7 @@ class OverlayView: NSView {
     // MARK: - Mouse Events
 
     override func mouseDown(with event: NSEvent) {
+        guard !isOCRProcessing else { return }
         let point = convert(event.locationInWindow, from: nil)
         justDismissedTextEditor = false  // reset per click; set below if we commit one
 
@@ -5841,6 +5889,7 @@ class OverlayView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard !isOCRProcessing else { return }
         let point = convert(event.locationInWindow, from: nil)
 
         // Cancel long-press timer if the user moved more than 3px (they're drawing, not selecting)
@@ -6495,6 +6544,7 @@ class OverlayView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard !isOCRProcessing else { return }
         spaceRepositioning = false
 
         // Any drag that used boundary snap is ending — clear its guide lines.
@@ -6932,47 +6982,9 @@ class OverlayView: NSView {
     /// tiny (no-move) rectangle.
     private func commitAnchoredSelection() {
         isAnchoredSelecting = false
-        if selectionRect.width > 5 || selectionRect.height > 5 {
-            state = .selected
-            applyPreSelectionLockAfterSelection()
-            if !autoOCRMode && !autoQuickSaveMode && !autoScrollCaptureMode && !autoConfirmMode {
-                showToolbars = true
-            }
-            overlayDelegate?.overlayViewDidFinishSelection(selectionRect)
-        } else if snapMode != .off, let snapRect = hoveredSnapRect, !snapRect.isEmpty {
-            selectionRect = snapRect
-            selectionIsWindowSnap = snapMode == .window
-            snappedWindowID = selectionIsWindowSnap ? hoveredSnapWindowID : nil
-            if selectionIsWindowSnap, let wid = hoveredSnapWindowID, let screen = window?.screen {
-                Task {
-                    if let cgImage = await ScreenCaptureManager.captureWindow(windowID: wid, screen: screen) {
-                        self.snappedWindowImage = NSImage(
-                            cgImage: cgImage,
-                            size: NSSize(
-                                width: CGFloat(cgImage.width) / screen.backingScaleFactor,
-                                height: CGFloat(cgImage.height) / screen.backingScaleFactor))
-                        self.needsDisplay = true
-                    }
-                }
-            }
-            state = .selected
-            if !autoOCRMode && !autoQuickSaveMode && !autoScrollCaptureMode && !autoConfirmMode {
-                showToolbars = true
-            }
-            overlayDelegate?.overlayViewDidFinishSelection(selectionRect)
-        } else {
-            selectionRect = bounds
-            state = .selected
-            if !autoOCRMode && !autoQuickSaveMode && !autoScrollCaptureMode && !autoConfirmMode {
-                showToolbars = true
-            }
-            overlayDelegate?.overlayViewDidFinishSelection(selectionRect)
-        }
-        hoveredSnapRect = nil
-        if let win = window {
-            updateCursorForPoint(convert(win.mouseLocationOutsideOfEventStream, from: nil))
-        }
-        needsDisplay = true
+        // Use the same completion route as a held drag. In particular OCR and
+        // quick capture must run here rather than leaving a selected image.
+        finishSelection()
     }
 
     /// Cancel anchored-selection mode (ESC). Resets back to idle without
@@ -6987,6 +6999,7 @@ class OverlayView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        guard !isOCRProcessing else { return }
         let point = convert(event.locationInWindow, from: nil)
 
         // Text Fill/Outline color picking handled by ToolOptionsRowView
@@ -7061,6 +7074,7 @@ class OverlayView: NSView {
     }
 
     override func rightMouseDragged(with event: NSEvent) {
+        guard !isOCRProcessing else { return }
         if colorWheel.isVisible {
             let point = convert(event.locationInWindow, from: nil)
             colorWheel.updateHover(at: point)
@@ -7070,6 +7084,7 @@ class OverlayView: NSView {
     }
 
     override func rightMouseUp(with event: NSEvent) {
+        guard !isOCRProcessing else { return }
         if colorWheel.isVisible && !colorWheel.isSticky {
             if colorWheel.hoveredColor != nil {
                 // User dragged to a color — pick it and dismiss
@@ -8146,6 +8161,7 @@ class OverlayView: NSView {
     }
 
     func handleToolbarAction(_ action: ToolbarButtonAction, mousePoint: NSPoint = .zero) {
+        guard !isOCRProcessing else { return }
         switch action {
         case .tool(let tool):
             commitTextFieldIfNeeded()
@@ -9084,6 +9100,7 @@ class OverlayView: NSView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if consumeOCRProcessingKey(event) { return true }
         // Text editing: forward standard commands to the active text view.
         if let tv = textEditView {
             if let action = EditorCommandShortcutManager.action(for: event) {
@@ -9163,6 +9180,7 @@ class OverlayView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if consumeOCRProcessingKey(event) { return }
         // Recording setup allows Move and Escape, without activating screenshot
         // tools or output shortcuts. The actual recording uses a separate HUD.
         if isRecording {
@@ -9180,16 +9198,7 @@ class OverlayView: NSView {
             && KeyboardShortcutMatcher.matches(event, character: "f", modifiers: [])
         {
             selectionRect = bounds
-            state = .selected
-            hoveredSnapRect = nil
-            if autoQuickSaveMode {
-                autoQuickSaveMode = false
-                overlayDelegate?.overlayViewDidRequestQuickSave()
-            } else {
-                showToolbars = true
-                overlayDelegate?.overlayViewDidFinishSelection(selectionRect)
-                needsDisplay = true
-            }
+            finishSelection()
             return
         }
 
@@ -10149,6 +10158,7 @@ class OverlayView: NSView {
     }
 
     func reset() {
+        isOCRProcessing = false
         state = .idle
         selectionRect = .zero
         selectionIsWindowSnap = false

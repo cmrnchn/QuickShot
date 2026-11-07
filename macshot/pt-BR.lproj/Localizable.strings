@@ -857,3 +857,18 @@
 "Zoom out timeline" = "Reduzir linha do tempo";
 "macOS" = "macOS";
 "Sway" = "Balanço";
+
+/* QuickShot text and scrolling capture */
+"%d of %d" = "%d de %d";
+"Copy section" = "Copiar seção";
+"Could not prepare the selected area for text recognition. Try selecting it again." = "Não foi possível preparar a área selecionada para o reconhecimento de texto. Tente selecioná-la novamente.";
+"Creates a folder containing the full original, numbered PNG sections, and their pixel bounds." = "Cria uma pasta com o original completo, seções PNG numeradas e os limites em pixels.";
+"No text or QR code found. Your clipboard is unchanged." = "Nenhum texto ou código QR foi encontrado. A área de transferência não mudou.";
+"Recognizing text… Esc to cancel" = "Reconhecendo texto… Esc para cancelar";
+"Save all includes the full original · Overlapping sections in reading order" = "Salvar tudo inclui o original completo · Seções sobrepostas na ordem de leitura";
+"Save all…" = "Salvar tudo…";
+"Save here" = "Salvar aqui";
+"Save this scroll capture before closing?" = "Salvar esta captura de rolagem antes de fechar?";
+"Saving…" = "Salvando…";
+"Scroll capture sections" = "Seções da captura de rolagem";
+"The full original has not been saved. Save all keeps the original and every section." = "O original completo não foi salvo. Salvar tudo mantém o original e cada seção.";

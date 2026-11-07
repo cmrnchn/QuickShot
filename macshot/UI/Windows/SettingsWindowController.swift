@@ -42,6 +42,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     private var tabContentContainer: NSView!
     private var tabContentViews: [String: NSView] = [:]
     private var currentTabID: String = "general"
+    #if QUICKSHOT
+    static var requestedQuickShotTab: String?
+    private var quickShotNavigation: [String: QSButton] = [:]
+    #endif
 
 
     private var hotkeyFields: [HotkeyManager.HotkeySlot: NSTextField] = [:]
@@ -179,6 +183,11 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     private func setupUI() {
         guard let window = window, let cv = window.contentView else { return }
 
+        #if QUICKSHOT
+        setupQuickShotUI(window: window, contentView: cv)
+        return
+        #endif
+
         // Toolbar (preference style — icon + label, Shottr-like)
         let toolbar = NSToolbar(identifier: "SettingsToolbar")
         toolbar.delegate = self
@@ -272,10 +281,62 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         showTab(id: "general")
     }
 
+    #if QUICKSHOT
+    private func setupQuickShotUI(window: NSWindow, contentView: NSView) {
+        QSTheme.applyWindow(window)
+        window.styleMask.insert(.resizable); window.setContentSize(NSSize(width: 900, height: 650)); window.minSize = NSSize(width: 820, height: 560)
+        tabContentViews["general"] = makeGeneralTabView()
+        tabContentViews["capture"] = makeCaptureTabView()
+        tabContentViews["shortcuts"] = makeShortcutsTabView()
+        tabContentViews["tools"] = makeToolsTabView()
+        tabContentViews["recording"] = makeRecordingTabView()
+        #if !OFFLINE
+        tabContentViews["uploads"] = makeUploadsTabView()
+        #endif
+        tabContentViews["about"] = makeAboutTabView()
+        tabContentViews["clipboard"] = QSClipboardSettingsView(coordinator: .shared)
+        tabContentViews["storage"] = QSClipboardSettingsView(coordinator: .shared, storageOnly: true)
+        tabContentViews["permissions"] = makeQuickShotPermissionsView()
+        let ids = ["general", "clipboard", "capture", "shortcuts", "storage", "permissions", "tools", "recording"] + Self.tabDefs.filter { !["general", "capture", "shortcuts", "tools", "recording"].contains($0.id) }.map(\.id)
+        let navigation = QSUI.stack([QSUI.label("Settings", size: 18, bold: true)], spacing: 8)
+        for id in ids {
+            let title = Self.tabDefs.first(where: { $0.id == id })?.label ?? id.capitalized
+            let button = QSButton(L(title)) { [weak self] in self?.showTab(id: id) }
+            navigation.addArrangedSubview(button); button.widthAnchor.constraint(equalTo: navigation.widthAnchor).isActive = true
+            quickShotNavigation[id] = button
+        }
+        navigation.addArrangedSubview(NSView())
+        let sidebar = QSUI.wrapped(navigation, inset: 16); sidebar.widthAnchor.constraint(equalToConstant: 190).isActive = true
+        QSUI.surface(sidebar, color: QSTheme.linen)
+        let container = NSView(); tabContentContainer = container
+        let body = QSUI.stack([sidebar, container], vertical: false, spacing: 0)
+        [sidebar, container].forEach { $0.heightAnchor.constraint(equalTo: body.heightAnchor).isActive = true }
+        QSUI.pin(body, to: contentView); showTab(id: "general")
+    }
+    private func makeQuickShotPermissionsView() -> NSView {
+        func link(_ title: String, _ target: String) -> NSView {
+            QSButton(title) { if let url = URL(string: target) { NSWorkspace.shared.open(url) } }
+        }
+        let screen = CGPreflightScreenCaptureAccess() ? "Screen Recording is currently allowed." : "Screen Recording needs verification or permission."
+        let content = QSUI.stack([QSUI.label("Permissions", size: 22, bold: true), QSUI.label(screen), link("Screen Recording settings…", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"), QSUI.label("Accessibility is used only for guarded paste into the chosen application. You can copy without it.", size: 13), link("Accessibility settings…", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"), QSUI.label("Camera and microphone access are requested only when you choose a recording feature that needs them.", size: 13), NSView()], spacing: 16)
+        content.arrangedSubviews.forEach { $0.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true }
+        return QSUI.wrapped(content, inset: 24)
+    }
+    #endif
+
     private func showTab(id: String) {
+        #if QUICKSHOT
+        if id == "clipboard" { tabContentViews[id] = QSClipboardSettingsView(coordinator: .shared) }
+        if id == "storage" { tabContentViews[id] = QSClipboardSettingsView(coordinator: .shared, storageOnly: true) }
+        if id == "permissions" { tabContentViews[id] = makeQuickShotPermissionsView() }
+        quickShotNavigation.forEach { $0.value.isPrimary = $0.key == id }
+        #endif
         guard let container = tabContentContainer, let view = tabContentViews[id] else { return }
         // Remove existing content
         for sub in container.subviews { sub.removeFromSuperview() }
+        #if QUICKSHOT
+        QSUI.surface(container, color: NSColor.textBackgroundColor)
+        #endif
         view.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(view)
         NSLayoutConstraint.activate([
@@ -285,7 +346,11 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
             view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
         currentTabID = id
+        #if QUICKSHOT
+        window?.title = "QuickShot settings · \(L(Self.tabDefs.first(where: { $0.id == id })?.label ?? id.capitalized))"
+        #else
         window?.title = "\(BuildVariant.displayName) \(L("Settings")) · \(L(Self.tabDefs.first(where: { $0.id == id })?.label ?? ""))"
+        #endif
         #if !OFFLINE
         if id == "uploads" {
             reloadUploadsTab()
@@ -1060,17 +1125,21 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
             stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
 
             let translationProviderPopup = NSPopUpButton()
-            translationProviderPopup.addItems(withTitles: [
-                L("Apple (on-device)"),
-                L("Google Translate"),
-            ])
+            translationProviderPopup.addItem(withTitle: L("Apple (on-device)"))
+            #if !(QUICKSHOT && OFFLINE)
+            translationProviderPopup.addItem(withTitle: L("Google Translate"))
+            #endif
             translationProviderPopup.selectItem(at: TranslationService.provider == .apple ? 0 : 1)
             translationProviderPopup.target = self
             translationProviderPopup.action = #selector(translationProviderChanged(_:))
             stack.addArrangedSubview(labeledRow(L("Engine:"), controls: [translationProviderPopup]))
             stack.setCustomSpacing(4, after: stack.arrangedSubviews.last!)
 
+            #if QUICKSHOT && OFFLINE
+            let providerNote = NSTextField(wrappingLabelWithString: "QuickShot uses on-device translation with installed language packs.")
+            #else
             let providerNote = NSTextField(wrappingLabelWithString: L("Apple translation is faster and works offline. Google Translate supports more languages."))
+            #endif
             providerNote.font = NSFont.systemFont(ofSize: 10)
             providerNote.textColor = .secondaryLabelColor
             stack.addArrangedSubview(indented(providerNote))
@@ -1112,7 +1181,11 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
         box.wantsLayer = true
+        #if QUICKSHOT
+        QSUI.surface(box, color: NSColor.windowBackgroundColor.withAlphaComponent(0.5), radius: 6)
+        #else
         box.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.5).cgColor
+        #endif
         box.layer?.cornerRadius = 6
         box.layer?.borderWidth = 1
         box.layer?.borderColor = NSColor.separatorColor.cgColor
@@ -1967,7 +2040,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
 
         gdriveFolderField = NSTextField()
-        gdriveFolderField.placeholderString = "macshot"
+        gdriveFolderField.placeholderString = BuildVariant.displayName
         gdriveFolderField.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         gdriveFolderField.stringValue = UserDefaults.standard.string(forKey: "gdriveFolderName") ?? ""
         gdriveFolderField.target = self
@@ -1975,7 +2048,11 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.addArrangedSubview(labeledRow(L("Folder:"), controls: [gdriveFolderField]))
         stack.setCustomSpacing(4, after: stack.arrangedSubviews.last!)
 
+        #if QUICKSHOT
+        let gdriveNote = NSTextField(wrappingLabelWithString: "Files are uploaded to this folder in your Google Drive when you choose Upload. Leave empty to use \"QuickShot\". QuickShot can only reuse folders it created itself. Uploading does not make a Drive file public.")
+        #else
         let gdriveNote = NSTextField(wrappingLabelWithString: L("Files are uploaded to this folder in your Google Drive. Leave empty to use \"macshot\". macshot can only use folders it created itself, so a folder you made in Drive with the same name won't be reused. A new one is created instead. Everything stays private and nothing is shared publicly."))
+        #endif
         gdriveNote.font = NSFont.systemFont(ofSize: 10)
         gdriveNote.textColor = .secondaryLabelColor
         stack.addArrangedSubview(indented(gdriveNote))
@@ -2188,7 +2265,11 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.setCustomSpacing(20, after: desc)
 
         #if OFFLINE
+        #if QUICKSHOT
+        let offlineNote = NSTextField(wrappingLabelWithString: "Captures and clipboard history stay on this Mac. Cloud uploads and automatic update checks are disabled. Use Share or Save when you choose to send a file elsewhere.")
+        #else
         let offlineNote = NSTextField(wrappingLabelWithString: L("Offline build: upload and cloud storage integrations are removed. Update checks may still connect to MacShot's update server. Screenshots and recordings stay local unless you share or save them yourself."))
+        #endif
         offlineNote.font = NSFont.systemFont(ofSize: 12)
         offlineNote.textColor = .secondaryLabelColor
         offlineNote.alignment = .center
@@ -2408,7 +2489,11 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
         box.wantsLayer = true
+        #if QUICKSHOT
+        QSUI.surface(box, color: NSColor.windowBackgroundColor.withAlphaComponent(0.5), radius: 6)
+        #else
         box.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.5).cgColor
+        #endif
         box.layer?.cornerRadius = 6
         box.layer?.borderWidth = 0.5
         box.layer?.borderColor = NSColor.separatorColor.cgColor
@@ -2534,7 +2619,11 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
         box.wantsLayer = true
+        #if QUICKSHOT
+        QSUI.surface(box, color: NSColor.windowBackgroundColor.withAlphaComponent(0.5), radius: 6)
+        #else
         box.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.5).cgColor
+        #endif
         box.layer?.cornerRadius = 6
         box.layer?.borderWidth = 1
         box.layer?.borderColor = NSColor.separatorColor.cgColor
@@ -3398,6 +3487,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
 
     func showWindow() {
         loadSettings()
+        #if QUICKSHOT
+        if let requested = Self.requestedQuickShotTab { Self.requestedQuickShotTab = nil; showTab(id: requested) }
+        else if ["clipboard", "storage", "permissions"].contains(currentTabID) { showTab(id: currentTabID) }
+        #endif
         window?.center()
         window?.makeKeyAndOrderFront(nil)
         NSApp.setActivationPolicy(.regular)

@@ -38,17 +38,23 @@ nonisolated enum QSTransforms {
         return png
     }
     static func recognize(_ data: Data) throws -> String {
-        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesCPUOnly = true
-        try VNImageRequestHandler(data: data).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        // Text extraction shares the cancellable local metadata recognizer.
+        // Redaction below retains accurate recognition and propagates failures.
+        try QSOnDeviceOCRJob(recognitionLevel: .accurate).recognize(data)
     }
     static func hasSensitiveText(_ text: String, categories: [QSRedactionCategory]) throws -> Bool {
         let range = NSRange(text.startIndex..., in: text)
         return try categories.contains { try NSRegularExpression(pattern: $0.pattern).firstMatch(in: text, range: range) != nil }
     }
     static func redact(_ data: Data, categories: [QSRedactionCategory] = QSRedactionCategory.allCases) throws -> Data {
-        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesCPUOnly = true
-        try VNImageRequestHandler(data: data).perform([request])
+        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate
+        do {
+            try VNImageRequestHandler(data: data).perform([request])
+        } catch let error as NSError where error.domain == "TextRecognition.CRImageReaderError" {
+            // Do not silently downgrade a security-sensitive operation to fast OCR.
+            // Fail before decoding/drawing a derived image, preserving the original.
+            throw QSError.message("Accurate on-device text recognition is unavailable on this Mac. Redaction was not applied; the original image is unchanged.")
+        }
         guard let rep = NSBitmapImageRep(data: data), let cg = rep.cgImage,
               let ctx = CGContext(data: nil, width: rep.pixelsWide, height: rep.pixelsHigh, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw QSError.message("Cannot redact image.") }
         let width = CGFloat(rep.pixelsWide), height = CGFloat(rep.pixelsHigh)

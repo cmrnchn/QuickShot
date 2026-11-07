@@ -93,7 +93,11 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
+        #if QUICKSHOT
+        QSTheme.applyWindow(window)
+        #else
         window.appearance = NSAppearance(named: .darkAqua)
+        #endif
         window.backgroundColor = VideoEditorStyle.window
         window.minSize = NSSize(width: 980, height: 640)
         window.isReleasedWhenClosed = false
@@ -118,7 +122,11 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Interface
 
     private func buildInterface(in window: NSWindow) {
+        #if QUICKSHOT
+        let root = QSVideoChromeSurface()
+        #else
         let root = NSView()
+        #endif
         root.wantsLayer = true
         root.layer?.backgroundColor = VideoEditorStyle.window.cgColor
         window.contentView = root

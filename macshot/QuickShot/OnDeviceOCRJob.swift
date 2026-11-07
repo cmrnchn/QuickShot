@@ -7,7 +7,11 @@ nonisolated final class QSOnDeviceOCRJob: @unchecked Sendable {
     private let request = VNRecognizeTextRequest()
     private let lock = NSLock()
     private var cancelled = false
-    init() { request.recognitionLevel = .accurate; request.usesCPUOnly = true }
+    init(recognitionLevel: VNRequestTextRecognitionLevel = .fast) {
+        // Indexing must not wait for the accurate model's first-use compilation.
+        // Explicit extraction can request accurate recognition independently.
+        request.recognitionLevel = recognitionLevel
+    }
     func cancel() {
         lock.lock(); cancelled = true; lock.unlock()
         request.cancel()

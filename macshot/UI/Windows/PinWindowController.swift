@@ -195,7 +195,11 @@ private class PinView: NSView {
         btn.isBordered = false
         btn.wantsLayer = true
         btn.layer?.cornerRadius = 12
+        #if QUICKSHOT
+        btn.layer?.backgroundColor = QSTheme.ink.withAlphaComponent(0.92).cgColor
+        #else
         btn.layer?.backgroundColor = NSColor(white: 0, alpha: 0.6).cgColor
+        #endif
         let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         btn.image = img
         btn.contentTintColor = .white
@@ -223,7 +227,11 @@ private class PinView: NSView {
         label.isSelectable = false
         label.wantsLayer = true
         label.layer?.cornerRadius = 12
+        #if QUICKSHOT
+        label.layer?.backgroundColor = QSTheme.ink.withAlphaComponent(0.92).cgColor
+        #else
         label.layer?.backgroundColor = NSColor(white: 0, alpha: 0.6).cgColor
+        #endif
         label.alignment = .center
         label.isHidden = true
         addSubview(label)

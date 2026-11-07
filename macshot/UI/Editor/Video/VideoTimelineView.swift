@@ -76,15 +76,27 @@ final class VideoTimelineView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
+        #if QUICKSHOT
+        playheadLayer.backgroundColor = NSColor.labelColor.cgColor
+        #else
         playheadLayer.backgroundColor = NSColor.white.cgColor
+        #endif
         playheadLayer.zPosition = 10
         playheadLayer.shadowColor = NSColor.black.cgColor
         playheadLayer.shadowOpacity = 0.5
         playheadLayer.shadowRadius = 2
         playheadLayer.shadowOffset = .zero
+        #if QUICKSHOT
+        playheadKnob.fillColor = NSColor.labelColor.cgColor
+        #else
         playheadKnob.fillColor = NSColor.white.cgColor
+        #endif
         playheadKnob.zPosition = 11
+        #if QUICKSHOT
+        hoverLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.28).cgColor
+        #else
         hoverLayer.backgroundColor = NSColor(white: 1, alpha: 0.28).cgColor
+        #endif
         hoverLayer.zPosition = 9
         hoverLayer.isHidden = true
         layer?.addSublayer(hoverLayer)
@@ -114,6 +126,18 @@ final class VideoTimelineView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     /// Clicks act immediately even when the editor window is inactive.
+    #if QUICKSHOT
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            playheadLayer.backgroundColor = NSColor.labelColor.cgColor
+            playheadKnob.fillColor = NSColor.labelColor.cgColor
+            hoverLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.28).cgColor
+        }
+        needsDisplay = true
+    }
+    #endif
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     // MARK: Layout
@@ -502,7 +526,11 @@ final class VideoTimelineView: NSView {
         inner.stroke()
 
         // Label.
+        #if QUICKSHOT
+        let textColor = selected ? NSColor.white : VideoEditorStyle.textPrimary
+        #else
         let textColor = selected ? NSColor.white : NSColor.white.withAlphaComponent(0.9)
+        #endif
         // Keep the label visible when the chip starts left of the viewport.
         var x = max(rect.minX, min(visibleRect.minX, rect.maxX - 60)) + 7
         if let symbol = item.symbol, rect.width > 30, let image = VideoEditorStyle.symbol(symbol, size: 10, weight: .semibold) {

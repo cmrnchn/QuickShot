@@ -9,6 +9,9 @@ class EditorTopBarView: NSView {
     private var zoomButton: NSButton!
     private var doneButton: NSButton?
     var onDone: (() -> Void)?
+    #if QUICKSHOT
+    private var quickShotActions: NSStackView?
+    #endif
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -34,6 +37,52 @@ class EditorTopBarView: NSView {
         zoomButton.contentTintColor = ToolbarLayout.iconColor.withAlphaComponent(0.45)
         zoomButton.target = self
         zoomButton.action = #selector(zoomButtonClicked)
+
+        #if QUICKSHOT
+        // Keep the complete editor command set in one compact native row.
+        let save = QSButton("Save…") { [weak self] in
+            self?.overlayView?.overlayDelegate?.overlayViewDidRequestSaveAs()
+        }
+        save.setAccessibilityLabel("Save screenshot as")
+        let saveMenu = NSMenu()
+        let configuredSave = NSMenuItem(title: L("Save"), action: #selector(configuredSaveClicked), keyEquivalent: "")
+        configuredSave.target = self
+        saveMenu.addItem(configuredSave)
+        let saveAs = NSMenuItem(title: L("Save As…"), action: #selector(saveAsClicked), keyEquivalent: "")
+        saveAs.target = self
+        saveMenu.addItem(saveAs)
+        let saveFolder = NSMenuItem(title: L("Save to default folder"), action: #selector(saveToFolderClicked), keyEquivalent: "")
+        saveFolder.target = self
+        saveMenu.addItem(saveFolder)
+        save.menu = saveMenu
+        let copy = QSButton(L("Copy")) { [weak self] in
+            self?.overlayView?.handleToolbarAction(.copy)
+        }
+        copy.isPrimary = true
+        let row = NSStackView(views: [sizeLabel, cropBtn, flipHBtn, flipVBtn, addCaptureBtn, zoomButton, save, copy])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        quickShotActions = row
+        sizeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        sizeLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for button in [cropBtn, flipHBtn, flipVBtn, addCaptureBtn] {
+            button.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        }
+        for button in [save, copy] {
+            button.widthAnchor.constraint(equalToConstant: 64).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 48),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        return
+        #endif
 
         // Bottom border
         let border = NSView()
@@ -196,6 +245,14 @@ class EditorTopBarView: NSView {
     /// Show a "Done" button for committing edits back to history.
     func showDoneButton() {
         guard doneButton == nil else { return }
+        #if QUICKSHOT
+        let btn = QSButton(L("Done")) { [weak self] in self?.doneClicked() }
+        btn.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        quickShotActions?.insertArrangedSubview(btn, at: 6)
+        doneButton = btn
+        return
+        #else
         let btn = NSButton()
         btn.bezelStyle = .recessed
         btn.isBordered = true
@@ -211,13 +268,23 @@ class EditorTopBarView: NSView {
             btn.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         doneButton = btn
+        #endif
     }
 
     /// Remove the Done button (used until the user makes an edit).
     func hideDoneButton() {
+        #if QUICKSHOT
+        if let doneButton { quickShotActions?.removeArrangedSubview(doneButton) }
+        #endif
         doneButton?.removeFromSuperview()
         doneButton = nil
     }
+
+    #if QUICKSHOT
+    @objc private func saveToFolderClicked() { overlayView?.overlayDelegate?.overlayViewDidRequestFileSave() }
+    @objc private func configuredSaveClicked() { overlayView?.handleToolbarAction(.save) }
+    @objc private func saveAsClicked() { overlayView?.overlayDelegate?.overlayViewDidRequestSaveAs() }
+    #endif
 
     @objc private func doneClicked() { onDone?() }
 

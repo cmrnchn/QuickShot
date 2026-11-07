@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run headless tests. Failures retain the full log and xcresult for inspection.
-# Usage: scripts/run-tests.sh [--offline] [ClassName[/testName] ...]
+# Usage: scripts/run-tests.sh [--offline|--quickshot] [ClassName[/testName] ...]
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -9,6 +9,7 @@ test_directory=$(mktemp -d "${TMPDIR:-/tmp}/macshot-tests.XXXXXX") || exit 1
 test_result="$test_directory/results.xcresult"
 test_log="$test_directory/xcodebuild.log"
 test_args=(
+  -jobs "${MACSHOT_BUILD_JOBS:-2}"
   -scheme macshotTests
   -configuration "${CONFIGURATION:-Debug}"
   -destination 'platform=macOS'
@@ -20,13 +21,22 @@ test_args=(
 # Isolate dependency checkouts and build output when running alongside another build.
 if [[ -n "${MACSHOT_DERIVED_DATA:-}" ]]; then test_args+=(-derivedDataPath "$MACSHOT_DERIVED_DATA"); fi
 if [[ -n "${MACSHOT_SOURCE_PACKAGES:-}" ]]; then test_args+=(-clonedSourcePackagesDirPath "$MACSHOT_SOURCE_PACKAGES"); fi
+test_offline=0
+test_quickshot=0
 for test_filter in "$@"; do
   if [[ "$test_filter" == --offline ]]; then
-    test_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) OFFLINE')
+    test_offline=1
+  elif [[ "$test_filter" == --quickshot ]]; then
+    test_quickshot=1
   else
     test_args+=(-only-testing:"macshotTests/$test_filter")
   fi
 done
+if (( test_quickshot )); then
+  test_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QUICKSHOT')
+elif (( test_offline )); then
+  test_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) OFFLINE')
+fi
 
 xcodebuild "${test_args[@]}" test > "$test_log" 2>&1
 test_build_status=$?

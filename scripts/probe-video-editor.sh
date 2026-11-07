@@ -1,22 +1,25 @@
 #!/bin/bash
 # Compile the production editor/media code into an isolated native UI probe.
-# Usage: scripts/probe-video-editor.sh /path/to/synthetic-fixture.mp4 [--audio-merge] [--normal]
+# Usage: scripts/probe-video-editor.sh /path/to/synthetic-fixture.mp4 [--audio-merge] [--normal] [--quickshot] [--project-check]
 # Saves replace only the private copy printed below; the input is untouched.
 # Uploads and capture are disabled. Other app services are minimal stubs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ $# -lt 1 || ! -f "$1" ]]; then
-  echo "Usage: $0 /absolute/path/to/synthetic-fixture.mp4 [--audio-merge] [--normal]" >&2
+  echo "Usage: $0 /absolute/path/to/synthetic-fixture.mp4 [--audio-merge] [--normal] [--quickshot] [--project-check]" >&2
   exit 2
 fi
 probe_source="$1"
 shift
 probe_conditions=(-D OFFLINE -D VIDEO_EDITOR_PROBE)
 probe_audio_merge=false
+probe_project_check=false
 for option in "$@"; do
   case "$option" in
     --audio-merge) probe_audio_merge=true ;;
+    --project-check) probe_project_check=true ;;
     --normal) probe_conditions=(-D MACSHOT_UI_PROBE -D VIDEO_EDITOR_PROBE) ;;
+    --quickshot) probe_conditions=(-D QUICKSHOT -D OFFLINE -D VIDEO_EDITOR_PROBE) ;;
     *) echo "Unknown probe option: $option" >&2; exit 2 ;;
   esac
 done
@@ -37,7 +40,11 @@ PLIST
 if [[ $probe_audio_merge == true ]]; then
   /usr/libexec/PlistBuddy -c 'Add :AudioMergeProbe bool true' "$probe_bundle/Contents/Info.plist"
 fi
+if [[ $probe_project_check == true ]]; then
+  /usr/libexec/PlistBuddy -c 'Add :ProjectCheckProbe bool true' "$probe_bundle/Contents/Info.plist"
+fi
 sources=(
+  macshot/QuickShot/QuickShotTheme.swift
   macshot/Capture/AudioTrackMixer.swift
   macshot/Capture/CancellableRenderQueue.swift
   macshot/Capture/CursorMotion.swift
@@ -100,7 +107,7 @@ sources=(
   macshot/UI/Windows/MediaExportProgressController.swift
   macshot/UI/Windows/AudioMergeController.swift
 )
-swiftc -O -swift-version 5 -default-isolation MainActor "${probe_conditions[@]}" -parse-as-library   "${sources[@]}" scripts/probe-video-editor.swift   -o "$probe_bundle/Contents/MacOS/SourceEditorProbe" > "$probe_directory/build.log" 2>&1 || {
+swiftc -O -swift-version 5 -default-isolation MainActor "${probe_conditions[@]}" -parse-as-library   "${sources[@]}" scripts/probe-video-editor.swift scripts/probe-video-project-check.swift   -o "$probe_bundle/Contents/MacOS/SourceEditorProbe" > "$probe_directory/build.log" 2>&1 || {
     cat "$probe_directory/build.log" >&2
     exit 1
   }

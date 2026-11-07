@@ -45,7 +45,12 @@ class OCRResultController: NSObject {
             backing: .buffered,
             defer: false
         )
+        #if QUICKSHOT
+        QSTheme.applyWindow(panel)
+        panel.title = qrCodes.isEmpty ? "Recognized text" : L("Text & QR Recognition")
+        #else
         panel.title = qrCodes.isEmpty ? L("Text Recognition") : L("Text & QR Recognition")
+        #endif
         panel.level = .floating
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = false
@@ -66,7 +71,11 @@ class OCRResultController: NSObject {
             let previewContainer = NSView(frame: NSRect(x: 0, y: 0, width: previewW, height: H))
             previewContainer.autoresizingMask = [.height]
             previewContainer.wantsLayer = true
+            #if QUICKSHOT
+            previewContainer.layer?.backgroundColor = QSTheme.linen.cgColor
+            #else
             previewContainer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.25).cgColor
+            #endif
             cv.addSubview(previewContainer)
 
             let imgView = NSImageView(frame: previewContainer.bounds.insetBy(dx: 12, dy: 12))
@@ -132,7 +141,11 @@ class OCRResultController: NSObject {
         self.langPopup = popup
 
         // Translate button
+        #if QUICKSHOT
+        let translateBtn = QSButton(L("Translate")) { [weak self] in self?.toggleTranslate() }
+        #else
         let translateBtn = NSButton(title: L("Translate"), target: self, action: #selector(toggleTranslate))
+        #endif
         translateBtn.bezelStyle = .rounded
         translateBtn.widthAnchor.constraint(equalToConstant: 100).isActive = true
         headerRow.addArrangedSubview(translateBtn)
@@ -185,7 +198,12 @@ class OCRResultController: NSObject {
         cv.addSubview(footer)
 
         // Copy button (primary, right-aligned)
+        #if QUICKSHOT
+        let copyBtn = QSButton("Copy text") { [weak self] in self?.copyAll() }
+        copyBtn.isPrimary = true
+        #else
         let copyBtn = NSButton(title: L("Copy") + "  ⌘↩", target: self, action: #selector(copyAll))
+        #endif
         copyBtn.bezelStyle = .rounded
         copyBtn.frame = NSRect(x: rightW - 110, y: (footerH - 28) / 2, width: 100, height: 28)
         copyBtn.autoresizingMask = [.minXMargin]
@@ -219,7 +237,12 @@ class OCRResultController: NSObject {
         tv.isSelectable = true
         tv.isRichText = false
         tv.allowsUndo = true
+        #if QUICKSHOT
+        tv.font = NSFont.systemFont(ofSize: 13)
+        tv.textColor = .labelColor
+        #else
         tv.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        #endif
         tv.textContainerInset = NSSize(width: 14, height: 14)
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false

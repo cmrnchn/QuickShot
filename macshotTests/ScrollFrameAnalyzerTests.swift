@@ -34,6 +34,95 @@ final class ScrollFrameAnalyzerTests: XCTestCase {
             decode: nil, shouldInterpolate: false, intent: .defaultIntent))
     }
 
+    /// A deterministic asymmetric texture gives Vision unique landmarks in both
+    /// axes, while keeping every fixture independent of screen scale/permissions.
+    private func texturedPage(width: Int, height: Int) throws -> CGImage {
+        try makeFrame(width: width, height: height) { x, y in
+            var value = UInt64(x + y * width + 1) &* 0x9E3779B97F4A7C15
+            value = (value ^ (value >> 30)) &* 0xBF58476D1CE4E5B9
+            value = (value ^ (value >> 27)) &* 0x94D049BB133111EB
+            value ^= value >> 31
+            return (UInt8(truncatingIfNeeded: value), UInt8(truncatingIfNeeded: value >> 8), UInt8(truncatingIfNeeded: value >> 16))
+        }
+    }
+
+    func testProductionRegistrationAndMergePreserveFirstLastAndEverySeamRow() throws {
+        let page = try texturedPage(width: 256, height: 250)
+        func viewport(_ y: Int) throws -> CGImage {
+            try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: y, width: 256, height: 160)))
+        }
+        var reference = try viewport(0)
+        var merged = reference
+        var previousY = 0
+        // The final 3px shift is deliberately below the former 10% cutoff.
+        for y in [43, 87, 90] {
+            let current = try viewport(y)
+            let shift = try XCTUnwrap(ScrollFrameAnalyzer.registeredVerticalShift(current: current, previous: reference))
+            XCTAssertEqual(shift, CGFloat(y - previousY), accuracy: 0.5)
+            merged = try XCTUnwrap(ScrollFrameAnalyzer.appendedImage(existing: merged, current: current, offsetPx: Int(shift.rounded())))
+            let expected = try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: 0, width: 256, height: 160 + y)))
+            XCTAssertEqual(merged.height, expected.height)
+            XCTAssertTrue(ScrollFrameAnalyzer.pixelsEqual(current: merged, previous: expected), "Missing or duplicated row after viewport y=\(y)")
+            reference = current
+            previousY = y
+        }
+        XCTAssertTrue(ScrollFrameAnalyzer.pixelsEqual(current: merged, previous: page))
+    }
+
+    func testMergeRejectsInvalidGeometryWithoutReturningPartialImage() throws {
+        let page = try texturedPage(width: 128, height: 100)
+        let first = try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: 0, width: 128, height: 80)))
+        let current = try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: 20, width: 128, height: 80)))
+        let wrongWidth = try XCTUnwrap(current.cropping(to: CGRect(x: 0, y: 0, width: 127, height: 80)))
+        XCTAssertNil(ScrollFrameAnalyzer.appendedImage(existing: first, current: wrongWidth, offsetPx: 20))
+        for invalidShift in [-1, 0, 80, 100] {
+            XCTAssertNil(ScrollFrameAnalyzer.appendedImage(existing: first, current: current, offsetPx: invalidShift))
+        }
+        let result = try XCTUnwrap(ScrollFrameAnalyzer.appendedImage(existing: first, current: current, offsetPx: 20))
+        XCTAssertTrue(ScrollFrameAnalyzer.pixelsEqual(current: result, previous: page))
+    }
+
+    func testPixelSettlementBenchmarkAgainstTIFFEncoding() throws {
+        let a = try texturedPage(width: 1200, height: 900)
+        let b = try texturedPage(width: 1200, height: 900)
+        func pixelComparison() -> Bool { ScrollFrameAnalyzer.pixelsEqual(current: a, previous: b) }
+        func tiffComparison() -> Bool {
+            guard let first = NSBitmapImageRep(cgImage: a).tiffRepresentation,
+                  let second = NSBitmapImageRep(cgImage: b).tiffRepresentation else { return false }
+            return first == second
+        }
+        XCTAssertTrue(pixelComparison())
+        XCTAssertTrue(tiffComparison())
+        var directTimes = [Double](), tiffTimes = [Double]()
+        for _ in 0..<5 {
+            var start = ProcessInfo.processInfo.systemUptime
+            XCTAssertTrue(pixelComparison())
+            directTimes.append(ProcessInfo.processInfo.systemUptime - start)
+            start = ProcessInfo.processInfo.systemUptime
+            XCTAssertTrue(tiffComparison())
+            tiffTimes.append(ProcessInfo.processInfo.systemUptime - start)
+        }
+        print("Scroll settlement benchmark 1200x900 median: direct=\(directTimes.sorted()[2] * 1000)ms TIFF=\(tiffTimes.sorted()[2] * 1000)ms (comparison only)")
+    }
+
+    func testSettlementComparesVisiblePixelsAcrossLayouts() throws {
+        let reference = try layoutFrame(layouts[0]) { x, y in [UInt8(x), UInt8(y), 120] }
+        for layout in layouts {
+            let equal = try layoutFrame(layout) { x, y in [UInt8(x), UInt8(y), 120] }
+            XCTAssertTrue(ScrollFrameAnalyzer.pixelsEqual(current: equal, previous: reference))
+            let changed = try layoutFrame(layout) { x, y in [UInt8(x), UInt8(y), x == 79 && y == 39 ? 121 : 120] }
+            XCTAssertFalse(ScrollFrameAnalyzer.pixelsEqual(current: changed, previous: reference))
+        }
+    }
+
+    func testSettlementIgnoresUnusedBytes() throws {
+        for layout in layouts where layout.0 == .noneSkipFirst || layout.0 == .noneSkipLast {
+            let a = try layoutFrame(layout, unused: 0) { _, _ in [40, 80, 120] }
+            let b = try layoutFrame(layout, unused: 255) { _, _ in [40, 80, 120] }
+            XCTAssertTrue(ScrollFrameAnalyzer.pixelsEqual(current: a, previous: b))
+        }
+    }
+
     func testMatchingColoursCompareAcrossAllSupportedByteLayouts() throws {
         let reference = try layoutFrame(layouts[0]) { _, _ in [40, 80, 120] }
         for layout in layouts {

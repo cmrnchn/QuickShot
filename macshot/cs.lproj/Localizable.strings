@@ -855,3 +855,18 @@
 "Zoom out timeline" = "Oddálit časovou osu";
 "macOS" = "macOS";
 "Sway" = "Kývání";
+
+/* QuickShot text and scrolling capture */
+"%d of %d" = "%d z %d";
+"Copy section" = "Kopírovat část";
+"Could not prepare the selected area for text recognition. Try selecting it again." = "Vybranou oblast se nepodařilo připravit pro rozpoznání textu. Zkuste ji vybrat znovu.";
+"Creates a folder containing the full original, numbered PNG sections, and their pixel bounds." = "Vytvoří složku s úplným původním snímkem, očíslovanými částmi PNG a jejich hranicemi v pixelech.";
+"No text or QR code found. Your clipboard is unchanged." = "Nebyl nalezen žádný text ani QR kód. Schránka se nezměnila.";
+"Recognizing text… Esc to cancel" = "Rozpoznávání textu… Esc pro zrušení";
+"Save all includes the full original · Overlapping sections in reading order" = "Uložit vše zahrnuje úplný původní snímek · Překrývající se části v pořadí čtení";
+"Save all…" = "Uložit vše…";
+"Save here" = "Uložit sem";
+"Save this scroll capture before closing?" = "Uložit tento záznam posouvání před zavřením?";
+"Saving…" = "Ukládání…";
+"Scroll capture sections" = "Části záznamu posouvání";
+"The full original has not been saved. Save all keeps the original and every section." = "Úplný původní snímek nebyl uložen. Uložit vše ponechá původní snímek i každou část.";

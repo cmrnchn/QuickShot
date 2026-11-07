@@ -157,7 +157,15 @@ final class UploadRequestTests: XCTestCase {
         respond { request, body in
             let path = request.url!.path
             if path.hasSuffix("generateIds") { return .init(status: 200, body: Data(#"{"ids":["generated-id"]}"#.utf8)) }
-            if path == "/drive/v3/files" { return .init(status: 200, body: Data(#"{"files":[{"id":"folder-id"}]}"#.utf8)) }
+            if path == "/drive/v3/files" {
+                let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value
+                #if QUICKSHOT
+                XCTAssertTrue(query?.contains("name='QuickShot'") == true)
+                #else
+                XCTAssertTrue(query?.contains("name='macshot'") == true)
+                #endif
+                return .init(status: 200, body: Data(#"{"files":[{"id":"folder-id"}]}"#.utf8))
+            }
             XCTAssertEqual(path, "/upload/drive/v3/files")
             requests.lock(); bodies.append(body); let attempt = bodies.count; requests.unlock()
             XCTAssertTrue(body.range(of: bytes) != nil)

@@ -73,6 +73,28 @@ final class RecordingEngine: NSObject {
     // MARK: - Cursor highlight
 
 
+    #if QUICKSHOT
+    /// Only the explicit signed-app diagnostic may opt into this isolated path.
+    /// Normal recording entry points keep their original display filter/store.
+    private var diagnosticTarget: (windowID: CGWindowID, root: URL)?
+    func startDiagnosticRecording(configuration: RecordingConfiguration, windowID: CGWindowID, sessionRoot: URL) throws {
+        let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        let root = sessionRoot.resolvingSymlinksInPath().standardizedFileURL
+        guard ProcessInfo.processInfo.arguments.contains("--quickshot-live-check"), state == .idle,
+              CGPreflightScreenCaptureAccess(), root.path.hasPrefix(temporary),
+              !configuration.microphone, (!configuration.systemAudio || ProcessInfo.processInfo.arguments.contains("--exercise-system-audio")), configuration.pointerRegion == nil,
+              cameraRecorder == nil, configuration.cameraWindowID == nil,
+              NSApp.windows.contains(where: { $0.windowNumber == Int(windowID) && $0.title == "QuickShot generated live-check fixture" }) else {
+            throw NSError(domain: "QuickShotLiveCheck", code: 1, userInfo: [NSLocalizedDescriptionKey: "Diagnostic recording isolation requirements were not met."])
+        }
+        guard #available(macOS 14.2, *) else {
+            throw NSError(domain: "QuickShotLiveCheck", code: 2, userInfo: [NSLocalizedDescriptionKey: "Window-isolated recording requires macOS 14.2 or newer."])
+        }
+        diagnosticTarget = (windowID, root)
+        startRecording(configuration: configuration)
+    }
+    #endif
+
     // MARK: - Public API
 
     /// Converts a selection in AppKit screen coordinates (bottom-left origin,
@@ -244,7 +266,18 @@ final class RecordingEngine: NSObject {
             let excludeWindows = excludeIDs.compactMap { wid in
                 content.windows.first(where: { CGWindowID($0.windowID) == wid })
             }
-            let filter = SCContentFilter(display: display, excludingWindows: excludeWindows)
+            let filter: SCContentFilter
+            #if QUICKSHOT
+            let diagnostic = diagnosticTarget
+            if let diagnostic {
+                guard #available(macOS 14.2, *), let owned = content.windows.first(where: { $0.windowID == diagnostic.windowID && $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier }) else {
+                    throw NSError(domain: "QuickShotLiveCheck", code: 3, userInfo: [NSLocalizedDescriptionKey: "The owned fixture window is no longer available."])
+                }
+                filter = SCContentFilter(desktopIndependentWindow: owned)
+            } else { filter = SCContentFilter(display: display, excludingWindows: excludeWindows) }
+            #else
+            filter = SCContentFilter(display: display, excludingWindows: excludeWindows)
+            #endif
             let config = SCStreamConfiguration()
             config.width = configuration.pixelWidth
             config.height = configuration.pixelHeight
@@ -252,7 +285,13 @@ final class RecordingEngine: NSObject {
             // Editable takes keep the pointer out of the pixels: the editor
             // redraws it sharply from recorded pointer data.
             config.showsCursor = !configuration.hidesCursor
+            #if QUICKSHOT
+            if let diagnostic, let owned = content.windows.first(where: { $0.windowID == diagnostic.windowID }) {
+                config.sourceRect = CGRect(origin: .zero, size: owned.frame.size)
+            } else { config.sourceRect = configuration.sourceRect }
+            #else
             config.sourceRect = configuration.sourceRect
+            #endif
             config.pixelFormat = kCVPixelFormatType_32BGRA
             config.scalesToFit = true
             // Force sRGB at capture time. Without this ScreenCaptureKit delivers
@@ -268,6 +307,14 @@ final class RecordingEngine: NSObject {
             if #available(macOS 13.0, *) {
                 config.capturesAudio = configuration.systemAudio
                 config.excludesCurrentProcessAudio = true  // don't capture macshot's own sounds
+                #if QUICKSHOT
+                // The owned-window diagnostic's audio is scoped to this app.
+                // Its generated tone must be included to exercise the real
+                // SCStream → writer path. Normal recording keeps exclusion.
+                if diagnostic != nil && configuration.systemAudio {
+                    config.excludesCurrentProcessAudio = false
+                }
+                #endif
             }
 
             let pixelW = config.width
@@ -275,7 +322,11 @@ final class RecordingEngine: NSObject {
 
             let stored: RecordingSessionStore = try await withCheckedThrowingContinuation { continuation in
                 recordingQueue.async {
+                    #if QUICKSHOT
+                    continuation.resume(with: Result { try RecordingSessionStore(filename: configuration.filename, root: diagnostic?.root ?? RecordingSessionStore.rootURL) })
+                    #else
                     continuation.resume(with: Result { try RecordingSessionStore(filename: configuration.filename) })
+                    #endif
                 }
             }
             guard lifecycle.isPreparing(sessionID) else {
@@ -481,6 +532,9 @@ final class RecordingEngine: NSObject {
         recordingClock = RecordingClock()
         outputURL = nil
         captureError = nil
+        #if QUICKSHOT
+        diagnosticTarget = nil
+        #endif
         let stored = storedSession
         storedSession = nil
         if let stored = stored {

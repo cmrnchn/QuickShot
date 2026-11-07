@@ -201,6 +201,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var pinControllers: [PinWindowController] = []
     private var thumbnailControllers: [FloatingThumbnailController] = []
     private var ocrController: OCRResultController?
+    private var scrollSectionsControllers: [ScrollCaptureSectionsController] = []
     private var historyMenu: NSMenu?
     private var historyOverlayController: HistoryOverlayController?
     private var isCapturing = false
@@ -334,11 +335,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         if UserDefaults.standard.bool(forKey: "hideMenuBarIcon") {
             setMenuBarIconVisible(false)
         }
+        #if QUICKSHOT
+        if !UserDefaults.standard.bool(forKey: "qsManualShelfShortcutV1") {
+            UserDefaults.standard.set(Int(kVK_ANSI_V), forKey: "qsShelfKeyCode")
+            UserDefaults.standard.set(Int(cmdKey | shiftKey), forKey: "qsShelfModifiers")
+            UserDefaults.standard.set(false, forKey: "hotkeyDisabled_13")
+            UserDefaults.standard.set(true, forKey: "qsManualShelfShortcutV1")
+        }
+        #endif
         registerHotkey()
         #if QUICKSHOT
         // QuickShot: start the local clipboard subsystem after menus/hotkeys.
         QSCoordinator.shared.start()
-        QSCoordinator.shared.showShelf()
         #endif
         // Pre-warm CoreAudio so the first capture sound doesn't stall ~1s.
         if let sound = Self.captureSound {
@@ -382,7 +390,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                 PermissionOnboardingController.rememberGranted()
                 self.markScreenCaptureURLsReady()
             } else {
+                #if !QUICKSHOT
                 self.showOnboarding()
+                #endif
             }
         }
 
@@ -515,9 +525,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         }
         // Only open settings if no windows are visible (e.g. pure menu-bar state).
         // If editor/video editor is already open, just bring the app to the front.
-        #if QUICKSHOT
-        QSCoordinator.shared.showShelf()
-        #else
+        #if !QUICKSHOT
         if !flag { openSettings() }
         #endif
         return false
@@ -631,12 +639,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        for controller in scrollSectionsControllers where !controller.hasPendingWork {
+            if !controller.confirmCanClose() { return .terminateCancel }
+        }
         #if QUICKSHOT
         let clipboardWork = QSCoordinator.shared.hasPendingWork
         #else
         let clipboardWork = false
         #endif
-        return terminationCoordinator.request(hasActiveWork: clipboardWork || recordingEngine != nil || MediaExportCoordinator.shared.hasActiveJobs || ScreenshotHistory.shared.hasPendingWrites,
+        return terminationCoordinator.request(hasActiveWork: clipboardWork || scrollSectionsControllers.contains(where: { $0.hasPendingWork }) || recordingEngine != nil || MediaExportCoordinator.shared.hasActiveJobs || ScreenshotHistory.shared.hasPendingWrites,
             drain: { [weak self] in
                 if let self, let engine = self.recordingEngine {
                     self.terminatingAfterRecording = true
@@ -645,6 +656,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                         engine.stopRecording()
                     }
                 }
+                for controller in self?.scrollSectionsControllers ?? [] { await controller.waitForPendingWork() }
                 await MediaExportCoordinator.shared.waitUntilIdle()
                 await ScreenshotHistory.shared.waitUntilIdle()
                 #if QUICKSHOT
@@ -1072,7 +1084,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
     func returnFocusIfNeeded(clipboardTarget: NSRunningApplication? = nil) {
         if let target = clipboardTarget, !target.isTerminated, target.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            Self.activateApp(target); return
+            // Clipboard paste must return to the exact destination before
+            // its guarded key event. Plain activate() can leave our panel
+            // frontmost on newer macOS versions.
+            if #available(macOS 14.0, *) { NSApp.yieldActivation(to: target) }
+            target.activate(options: .activateIgnoringOtherApps)
+            return
         }
         captureTimingTrace?.mark("returnFocusIfNeeded entered")
         let appToActivate = previousApp
@@ -1117,6 +1134,29 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             app.activate(options: .activateIgnoringOtherApps)
         }
     }
+
+    #if QUICKSHOT
+    // Explicit generated-fixture acceptance entry points; normal startup never
+    // installs a sink or reaches these wrappers.
+    var qsDiagnosticCaptureSink: ((OverlayWindowController, NSImage?) -> Void)?
+    var qsDiagnosticOCRSink: ((OCRScanResult) -> Void)?
+    private var qsCaptureCheckEnabled: Bool { ProcessInfo.processInfo.arguments.contains("--capture-mode-check") }
+    var qsDiagnosticOverlays: [OverlayWindowController] { qsCaptureCheckEnabled ? overlayControllers : [] }
+    var qsDiagnosticIsCapturing: Bool { qsCaptureCheckEnabled && isCapturing }
+    var qsDiagnosticCountdownVisible: Bool { qsCaptureCheckEnabled && delayCountdownWindow?.isVisible == true }
+    func qsDiagnosticBegin(mode: String) {
+        guard qsCaptureCheckEnabled else { return }
+        switch mode {
+        case "area": beginCaptureArea(fromMenu: false)
+        case "fullscreen", "fullScreen": beginCaptureFullScreen(fromMenu: false)
+        case "last", "lastArea": beginCaptureLastArea(fromMenu: false)
+        case "ocr": beginCaptureOCR(fromMenu: false)
+        default: break
+        }
+    }
+    func qsDiagnosticCancelCountdown() { guard qsCaptureCheckEnabled else { return }; cancelPreCaptureCountdown() }
+    func qsDiagnosticDismiss() { guard qsCaptureCheckEnabled else { return }; dismissOverlays(refocusPreviousApp: false) }
+    #endif
 
     // MARK: - Capture
 
@@ -1602,7 +1642,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             // performCapture doesn't clear). See issue #276.
             pendingRestoreLastArea = false
             dismissOverlays(refocusPreviousApp: true)
-            showOnboarding()
+            if PermissionOnboardingController.hasScreenRecordingPermission() {
+                let alert = NSAlert()
+                alert.messageText = "Screen capture unavailable"
+                alert.informativeText = "Screen Recording access is enabled, but macOS could not return an image. Try again, or quit and reopen the app."
+                alert.runModal()
+            } else {
+                showOnboarding()
+            }
             return
         }
 
@@ -2456,7 +2503,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     private func handleOpenURLs(_ urls: [URL]) {
-        let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "tiff", "tif", "bmp", "gif", "heic", "heif", "webp", "icns"]
+        let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "tiff", "tif", "bmp", "gif", "heic", "heif", "webp", "avif", "icns"]
         let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
         for url in urls {
             // QuickShot: accept its distinct external-action URL scheme.
@@ -2588,6 +2635,9 @@ extension AppDelegate: OverlayWindowControllerDelegate {
     }
 
     func overlayDidConfirm(_ controller: OverlayWindowController, capturedImage: NSImage?, annotationData: CaptureAnnotationData?) {
+        #if QUICKSHOT
+        if qsCaptureCheckEnabled, let sink = qsDiagnosticCaptureSink { sink(controller, capturedImage); return }
+        #endif
         captureTimingTrace?.mark("overlayDidConfirm entered image=\(capturedImage != nil)")
         dismissOverlays()
         captureTimingTrace?.mark("overlayDidConfirm after dismissOverlays")
@@ -2716,6 +2766,14 @@ extension AppDelegate: OverlayWindowControllerDelegate {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(result.copyText, forType: .string)
         }
+
+        if shouldCopy && result.copyText.isEmpty {
+            showFailureToast(L("No text or QR code found. Your clipboard is unchanged."))
+        }
+
+        #if QUICKSHOT
+        if qsCaptureCheckEnabled { qsDiagnosticOCRSink?(result); return }
+        #endif
 
         if shouldShowWindow {
             ocrController?.close()
@@ -3473,20 +3531,23 @@ extension AppDelegate: OverlayWindowControllerDelegate {
 
         guard let image = finalImage else { return }
 
-        let entryID = ScreenshotHistory.shared.add(image: image)
-        let mode = QuickCaptureMode.current
-        if mode.shouldCopyImage {
-            ImageEncoder.copyToClipboard(image)
-        }
-        if mode.shouldSave {
-            saveImageToConfiguredFolder(image, copyPathToClipboard: mode.copyPathOverride)
+        // A long capture should be shared at readable pixel size. Preserve the
+        // full capture in history, and offer overlapping sections without
+        // replacing the user's clipboard with an unreadable giant image.
+        if let sections = ScrollCaptureSectionsController(image: image) {
+            ScreenshotHistory.shared.add(image: image) { [weak sections] saved in
+                if saved { sections?.markOriginalPersisted() }
+            }
+            sections.onClose = { [weak self, weak sections] in
+                self?.scrollSectionsControllers.removeAll { $0 === sections }
+                self?.returnFocusIfNeeded()
+            }
+            scrollSectionsControllers.append(sections)
+            sections.show()
+        } else {
+            DetachedEditorWindowController.open(image: image, disableBeautify: true)
         }
         playCopySound()
-        showFloatingThumbnail(image: image)
-
-        if !Self.opensEditorOnlyExplicitly && UserDefaults.standard.bool(forKey: "quickCaptureOpenEditor") {
-            DetachedEditorWindowController.open(image: image, historyEntryID: entryID, disableBeautify: true)
-        }
     }
 
 }

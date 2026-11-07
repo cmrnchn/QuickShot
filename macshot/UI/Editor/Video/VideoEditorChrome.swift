@@ -21,7 +21,7 @@ final class VideoEditorTopBar: NSView {
                                      action: #selector(VideoEditorWindowController.copyAction))
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        exportButton.fill = VideoEditorStyle.accent
+        exportButton.fill = VideoEditorStyle.primaryFill
         exportButton.textColor = .white
         copyButton.toolTip = L("Copy the edited video to the clipboard")
         for button in [undoButton, redoButton] {

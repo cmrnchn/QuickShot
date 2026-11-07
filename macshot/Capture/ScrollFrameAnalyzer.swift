@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Vision
 
 /// Pixel comparisons used by scroll capture to work out what is scrolling and
 /// what isn't: the scrollbar strip down the right edge, and any frozen header
@@ -84,6 +85,79 @@ enum ScrollFrameAnalyzer {
             + abs(Int(a.bytes[aOffset + a.greenOffset]) - Int(b.bytes[bOffset + b.greenOffset]))
             + abs(Int(a.bytes[aOffset + a.blueOffset]) - Int(b.bytes[bOffset + b.blueOffset]))
         return UInt64(diff)
+    }
+
+    /// The production registration operation, separated from screen permissions
+    /// so generated overlapping viewports can verify its direction and precision.
+    static func registeredVerticalShift(current: CGImage, previous: CGImage,
+                                        headerHeight: Int = 0, rightMarginPx: Int = 0) -> CGFloat? {
+        guard current.width == previous.width, current.height == previous.height,
+              rightMarginPx >= 0, rightMarginPx < current.width else { return nil }
+        var curImg = current
+        var prevImg = previous
+        let maxCropY = current.height / 5
+        let cropY = min(max(0, headerHeight), maxCropY)
+        let cropW = current.width - rightMarginPx
+        let cropH = current.height - cropY
+        if cropY > 0 || rightMarginPx > 0 {
+            guard cropH > 20 && cropW > 20 else { return nil }
+            let cropRect = CGRect(x: 0, y: cropY, width: cropW, height: cropH)
+            guard let cc = current.cropping(to: cropRect),
+                  let pc = previous.cropping(to: cropRect) else { return nil }
+            curImg = cc
+            prevImg = pc
+        }
+
+        let request = VNTranslationalImageRegistrationRequest(targetedCGImage: prevImg)
+        let handler = VNImageRequestHandler(cgImage: curImg, options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let obs = request.results?.first as? VNImageTranslationAlignmentObservation else { return nil }
+        // Vision returns a degenerate transform when registration fails on
+        // blank, dark or repetitive content. The caller rounds this into an
+        // Int, which traps on a non-finite value.
+        let shift = obs.alignmentTransform.ty
+        return ScrollFrameAnalyzer.validatedVerticalShift(shift, frameHeight: curImg.height)
+    }
+
+    /// Appends a measured scroll without dropping a row at every seam. Return
+    /// nil on failure so the controller retains the last stitched reference.
+    static func appendedImage(existing: CGImage, current: CGImage, offsetPx: Int,
+                              preserveHeader: Bool = false) -> CGImage? {
+        guard existing.width == current.width, existing.height >= current.height,
+              offsetPx > 0, offsetPx < current.height else { return nil }
+        let (totalHeight, overflow) = existing.height.addingReportingOverflow(offsetPx)
+        guard !overflow else { return nil }
+        let width = current.width
+        let colorSpace = existing.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let context = CGContext(data: nil, width: width, height: totalHeight,
+            bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace, bitmapInfo: bitmapInfo) else { return nil }
+        context.interpolationQuality = .none
+        context.draw(existing, in: CGRect(x: 0, y: offsetPx, width: width, height: existing.height))
+        if preserveHeader {
+            guard let strip = current.cropping(to: CGRect(x: 0, y: current.height - offsetPx,
+                width: width, height: offsetPx)) else { return nil }
+            context.draw(strip, in: CGRect(x: 0, y: 0, width: width, height: offsetPx))
+        } else {
+            context.draw(current, in: CGRect(x: 0, y: 0, width: width, height: current.height))
+        }
+        return context.makeImage()
+    }
+
+    /// Compare visible RGB pixels directly, avoiding a TIFF encode and its
+    /// temporary full-frame allocation on every settlement poll. Padding and
+    /// unused alpha bytes are deliberately excluded.
+    static func pixelsEqual(current: CGImage, previous: CGImage) -> Bool {
+        guard current.width == previous.width, current.height == previous.height,
+              let a = frame(for: current), let b = frame(for: previous) else { return false }
+        let sameLayout = a.redOffset == b.redOffset && a.greenOffset == b.greenOffset && a.blueOffset == b.blueOffset
+        for y in 0..<a.height {
+            if sameLayout && memcmp(a.bytes + y * a.bytesPerRow, b.bytes + y * b.bytesPerRow, a.width * 4) == 0 { continue }
+            for x in 0..<a.width {
+                if pixelDifference(a, b, x: x, y: y) != 0 { return false }
+            }
+        }
+        return true
     }
 
     /// Width in pixels of the changing strip at the right edge — the scrollbar,

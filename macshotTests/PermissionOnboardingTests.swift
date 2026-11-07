@@ -26,7 +26,13 @@ final class PermissionOnboardingTests: XCTestCase {
             content.layoutSubtreeIfNeeded()
             let labels = content.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
             let note = labels.first { $0.stringValue.hasPrefix(L("After some updates, macOS asks you to allow macshot again.")) }
+            #if QUICKSHOT
+            XCTAssertNil(note)
+            XCTAssertLessThanOrEqual(content.frame.height, 320)
+            XCTAssertEqual(controller.window?.title, "QuickShot · Capture access")
+            #else
             XCTAssertEqual(note != nil, returning)
+            #endif
             if let note {
                 let images = content.subviews.compactMap { $0 as? NSImageView }
                 let guide = try XCTUnwrap(images.max { $0.frame.width < $1.frame.width })

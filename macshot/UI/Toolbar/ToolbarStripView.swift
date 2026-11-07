@@ -24,12 +24,26 @@ class ToolbarStripView: NSView {
     var onRightClick: ((ToolbarButtonAction, NSView) -> Void)?
     var onHover: ((ToolbarButtonAction, Bool) -> Void)?
 
+    #if QUICKSHOT
+    private let glass = NSVisualEffectView()
+    #endif
     private let padding: CGFloat = 4
     private let spacing: CGFloat = 2
 
     init(orientation: Orientation) {
         self.orientation = orientation
         super.init(frame: .zero)
+        #if QUICKSHOT
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.masksToBounds = true
+        glass.material = .popover
+        glass.blendingMode = .withinWindow
+        glass.state = .active
+        glass.frame = bounds
+        glass.autoresizingMask = [.width, .height]
+        addSubview(glass, positioned: .below, relativeTo: nil)
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -130,8 +144,16 @@ class ToolbarStripView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        #if QUICKSHOT
+        // Real system material respects accessibility transparency preferences.
+        NSColor.separatorColor.withAlphaComponent(0.35).setStroke()
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
+        border.lineWidth = 0.5
+        border.stroke()
+        #else
         ToolbarLayout.bgColor.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        #endif
     }
 
     // Consume clicks on gaps between buttons so they don't fall through to OverlayView.
@@ -140,7 +162,11 @@ class ToolbarStripView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
+        #if QUICKSHOT
+        if let result = super.hitTest(point), result !== self, result !== glass { return result }
+        #else
         if let result = super.hitTest(point), result !== self { return result }
+        #endif
         if passesThrough { return nil }
         return self
     }

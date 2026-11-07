@@ -34,3 +34,43 @@ final class QuickShotScriptTests: XCTestCase {
         XCTAssertThrowsError(try QSScriptArguments.parse("one\ntwo"))
     }
 }
+
+@MainActor
+final class QuickShotScriptResourceAccessTests: XCTestCase {
+    func testSelectedFoldersRemainAccessibleUntilAsyncTerminalCompletion() {
+        let working = URL(fileURLWithPath: "/generated/working")
+        let export = URL(fileURLWithPath: "/generated/export")
+        var active = Set<URL>()
+        var released: [URL] = []
+        let access = QSScriptResourceAccess(begin: { active.insert($0); return true },
+                                          end: { active.remove($0); released.append($0) })
+        var completeHandoff: (() -> Void)?
+        func prepareHandoff() {
+            access.include(working)
+            access.include(export)
+            // Model the escaping Launch Services completion: returning from
+            // the Run action must not release either location.
+            completeHandoff = { access.finish() }
+        }
+        prepareHandoff()
+        XCTAssertEqual(active, [working, export])
+        XCTAssertTrue(released.isEmpty)
+        completeHandoff?()
+        XCTAssertTrue(active.isEmpty)
+        XCTAssertEqual(released, [export, working])
+        access.finish()
+        XCTAssertEqual(released.count, 2, "Each successful access is balanced once")
+    }
+
+    func testFailedPreparationBalancesOnlySuccessfulScopes() {
+        let working = URL(fileURLWithPath: "/generated/working")
+        let unscoped = URL(fileURLWithPath: "/generated/unscoped")
+        var released: [URL] = []
+        let access = QSScriptResourceAccess(begin: { $0 == working }, end: { released.append($0) })
+        access.include(working)
+        access.include(working)
+        access.include(unscoped)
+        access.finish()
+        XCTAssertEqual(released, [working])
+    }
+}

@@ -31,7 +31,7 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                     history.window?.appearance = NSAppearance(named: appearance); history.present()
                     try snapshot(history.window, root.appendingPathComponent("wide-history-\(appearance.rawValue).png"))
-                    guard abs((history.window?.frame.width ?? 0) - NSScreen.preferredVisibleFrame.width) < 1 else { throw QSError.message("History is not screen width: actual \(history.window?.frame.width ?? 0), expected \(NSScreen.preferredVisibleFrame.width).") }
+                    guard (history.window?.frame.width ?? 0) <= 1100 else { throw QSError.message("History is too wide: actual \(history.window?.frame.width ?? 0), expected \(NSScreen.preferredVisibleFrame.width).") }
                 }
                 guard !NSApp.windows.contains(where: { $0.isVisible && $0.title.contains("Editor") }) else { throw QSError.message("Selecting history opened an editor automatically.") }
                 history.window?.orderOut(nil)
@@ -67,17 +67,34 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                 w.discardDecision = { _ in true }
                 let duplicate = try QSClipboardItem(text: script.text!, source: "Repeated generated fixture")
                 c.selected = text
-                c.record(duplicate, showPrompt: true)
-                while c.pendingWrites > 0 { await Task.yield() }
-                guard let copyPanel = NSApp.windows.first(where: { $0.title == "Script copied" }), let openActions = findButton("Open actions", in: copyPanel.contentView!) else { throw QSError.message("Duplicate-copy prompt missing.") }
-                openActions.performClick(nil)
-                guard c.selected?.id == script.id, c.items.contains(where: { $0.id == c.selected?.id }) else { throw QSError.message("Duplicate-copy prompt selected a discarded identity.") }
-                let redacted = try await Task.detached { try QSTransforms.redact(image) }.value
-                let recognized = try await Task.detached { try QSTransforms.recognize(redacted) }.value
-                guard !recognized.contains("alex@example.com") else { throw QSError.message("Redacted text leaked into OCR.") }
-                var categoryWorkflow = QSWorkflow(name: "SSN only", input: .image, steps: [.redact, .copy]); categoryWorkflow.redactionCategories = [.ssn]
-                let categoryResult = try await QSWorkflowRunner.run(categoryWorkflow, item: png) { _, current in current }
-                guard let categoryImage = categoryResult.imageData, try QSTransforms.recognize(categoryImage).contains("alex@example.com") else { throw QSError.message("Workflow did not respect selected redaction categories, full-width categorized history and automatic on-device OCR without auto editor.") }
+                w.window?.orderOut(nil)
+                history.window?.orderOut(nil)
+                c.record(duplicate)
+                while c.hasPendingWork { await Task.yield() }
+                guard !NSApp.windows.contains(where: { $0.isVisible }) else { throw QSError.message("Copying opened a window without the shortcut.") }
+                c.showShelf()
+                guard history.window?.isVisible == false else { throw QSError.message("Probe history unexpectedly reopened.") }
+                guard NSApp.windows.contains(where: { $0.isVisible && $0.title.contains("Clipboard History") }) else { throw QSError.message("Explicit shelf action did not open history.") }
+                let settings = SettingsWindowController()
+                if ProcessInfo.processInfo.environment["QS_PROBE_MINIMUM"] == "1", let window = settings.window { window.setFrame(NSRect(origin: window.frame.origin, size: window.minSize), display: false) }
+                for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                    settings.window?.appearance = NSAppearance(named: appearance)
+                    for section in ["general", "clipboard", "capture", "shortcuts", "storage", "permissions", "tools", "recording", "about"] {
+                        SettingsWindowController.requestedQuickShotTab = section
+                        settings.showWindow()
+                        try snapshot(settings.window, root.appendingPathComponent("settings-\(section)-\(appearance.rawValue).png"))
+                    }
+                }
+                settings.close()
+                var failures: [String] = []
+                do {
+                    let redacted = try await Task.detached { try QSTransforms.redact(image) }.value
+                    let recognized = try await Task.detached { try QSTransforms.recognize(redacted) }.value
+                    guard !recognized.contains("alex@example.com") else { throw QSError.message("Redacted text leaked into OCR.") }
+                    var categoryWorkflow = QSWorkflow(name: "SSN only", input: .image, steps: [.redact, .copy]); categoryWorkflow.redactionCategories = [.ssn]
+                    let categoryResult = try await QSWorkflowRunner.run(categoryWorkflow, item: png) { _, current in current }
+                    guard let categoryImage = categoryResult.imageData, try QSTransforms.recognize(categoryImage).contains("alex@example.com") else { throw QSError.message("Workflow did not respect selected redaction categories.") }
+                } catch { failures.append("Redaction: " + error.localizedDescription) }
                 let preview = try await QSWorkflowExecutor.preview(QSWorkflow.presets[2], item: json)
                 guard preview.text?.contains("history") == true else { throw QSError.message("JSON preview failed.") }
                 let restored = try await QSClipboardStore(directory: root.appendingPathComponent("store/Clipboard")).load()
@@ -87,7 +104,9 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                     DetachedEditorWindowController.open(image: native, annotations: [mark], disableBeautify: true)
                     if let editor = NSApp.windows.first(where: { $0.title.contains("Editor") }) { try snapshot(editor, root.appendingPathComponent("screenshot-editor.png")) }
                 }
-                try Data("PASS: native shelf, script/workflow workspaces, light/dark snapshots, generated screenshot editor, real OCR/redaction, JSON preview, relaunch persistence, edited text-to-script transfer, Keep editing navigation, workflow draft protection, duplicate prompt identity, selected redaction categories, full-width categorized history and automatic on-device OCR without auto editor. No system clipboard writes, real scripts, uploads or capture permissions used.\n".utf8).write(to: root.appendingPathComponent("result.txt"), options: .atomic)
+                let outcome = failures.isEmpty ? "PASS" : "FAIL"
+                let detail = failures.isEmpty ? "Real redaction and selected categories passed." : failures.joined(separator: "\n")
+                try Data("\(outcome): native shelf, script/workflow workspaces, light/dark snapshots, generated screenshot editor, real OCR, JSON preview, relaunch persistence, edited text-to-script transfer, Keep editing navigation, workflow draft protection, silent copy and explicit shelf opening, compact categorized history and automatic on-device OCR without auto editor passed.\n\(detail)\nNo system clipboard writes, real scripts, uploads or capture permissions used.\n".utf8).write(to: root.appendingPathComponent("result.txt"), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
                 NSLog("QuickShot probe failed: %@", error.localizedDescription)

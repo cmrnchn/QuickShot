@@ -847,7 +847,11 @@ private class ThumbnailView: NSView {
         path.addClip()
 
         // Dark background doubles as the letterbox surface when fitting the image.
+        #if QUICKSHOT
+        QSTheme.linen.setFill()
+        #else
         NSColor(white: 0.12, alpha: 1.0).setFill()
+        #endif
         NSBezierPath(roundedRect: r, xRadius: cr, yRadius: cr).fill()
 
         let scale = fitsImageInPreview
@@ -872,7 +876,11 @@ private class ThumbnailView: NSView {
         guard isHovering else { return }
 
         // Semi-transparent dark overlay
+        #if QUICKSHOT
+        QSTheme.ink.withAlphaComponent(0.55).setFill()
+        #else
         NSColor.black.withAlphaComponent(0.45).setFill()
+        #endif
         NSBezierPath(roundedRect: r, xRadius: cr, yRadius: cr).fill()
 
         let pad = scaled(10, minimum: 5)

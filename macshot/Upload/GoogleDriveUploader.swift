@@ -42,7 +42,11 @@ final class GoogleDriveUploader: NSObject, ASWebAuthenticationPresentationContex
     var userEmail: String? { defaults.string(forKey: "gdriveUserEmail") }
     private var folderName: String {
         let name = defaults.string(forKey: "gdriveFolderName")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        #if QUICKSHOT
+        return name.isEmpty ? "QuickShot" : name
+        #else
         return name.isEmpty ? "macshot" : name
+        #endif
     }
 
     /// Start the OAuth2 sign-in flow using ASWebAuthenticationSession.
@@ -363,7 +367,11 @@ final class GoogleDriveUploader: NSObject, ASWebAuthenticationPresentationContex
     private var tokenFileURL: URL {
         if let tokenFileOverride { return tokenFileOverride }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        #if QUICKSHOT
+        let dir = appSupport.appendingPathComponent("com.cameroncohen.QuickShot")
+        #else
         let dir = appSupport.appendingPathComponent("com.sw33tlie.macshot")
+        #endif
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                       attributes: [.posixPermissions: 0o700])

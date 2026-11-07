@@ -239,9 +239,15 @@ enum ToolbarActionPreferences {
 class ToolbarLayout {
 
     // Default theme colors (Flameshot purple style)
+    #if QUICKSHOT
+    static let defaultAccentColor = QSTheme.ink
+    static let defaultIconColor = NSColor.labelColor
+    static var defaultBgColor: NSColor { QSTheme.linen.withAlphaComponent(0.92) }
+    #else
     static let defaultAccentColor = NSColor(calibratedRed: 0.55, green: 0.30, blue: 0.85, alpha: 1.0)
     static let defaultIconColor = NSColor.white
     static let defaultBgColor = NSColor(white: 0.12, alpha: 1.0)
+    #endif
 
     // User-customizable colors — read from UserDefaults with defaults matching the original look
     static var accentColor: NSColor {

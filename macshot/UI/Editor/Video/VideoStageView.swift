@@ -57,6 +57,16 @@ final class VideoStageView: NSView {
         updateCameraSuspension()
     }
 
+    #if QUICKSHOT
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = VideoEditorStyle.stage.cgColor
+        }
+        needsDisplay = true
+    }
+    #endif
+
     required init?(coder: NSCoder) { fatalError() }
 
     func tearDown() {
