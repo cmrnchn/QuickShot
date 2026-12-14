@@ -39,8 +39,8 @@ macshot integrates with the following optional third-party services. Use of thes
 - **imgbb's privacy policy:** [https://imgbb.com/privacy](https://imgbb.com/privacy)
 
 ### Sparkle (auto-updates)
-- **Purpose:** Check for and install macshot updates.
-- **Data sent:** A request to `https://raw.githubusercontent.com/sw33tLie/macshot/main/appcast.xml` to check for new versions. No personal data is included in the request.
+- **Purpose:** Check for and install QuickShot updates.
+- **Data sent:** A request to `https://raw.githubusercontent.com/CMRNCHN/QuickShot/codex/visual-shelf/appcast-quickshot.xml` to check for new versions. No personal data is included in the request. QuickShot does not request the macshot appcast.
 
 ## Permissions
 

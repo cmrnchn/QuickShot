@@ -25,6 +25,20 @@
 				<string>com.microsoft.bmp</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Video</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.mpeg-4</string>
+				<string>com.apple.quicktime-movie</string>
+				<string>com.apple.m4v-video</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleName</key>
 	<string>QuickShot</string>
@@ -59,9 +73,13 @@
 	<key>Privacy - Screen Capture Usage Description</key>
 	<string>QuickShot needs screen recording permission to capture screenshots.</string>
 	<key>SUEnableAutomaticChecks</key>
-	<false/>
+	<true/>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
+	<key>SUFeedURL</key>
+	<string>https://raw.githubusercontent.com/CMRNCHN/QuickShot/codex/visual-shelf/appcast-quickshot.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>pESof+HfAgtucP8IAglzk4oLlBFyPfTQWSZc4VYuXnY=</string>
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
 </dict>

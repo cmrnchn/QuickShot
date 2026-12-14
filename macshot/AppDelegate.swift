@@ -200,6 +200,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var onboardingController: PermissionOnboardingController?
     private var pinControllers: [PinWindowController] = []
     private var thumbnailControllers: [FloatingThumbnailController] = []
+    /// Vertical clips opened from one scroll-capture thumbnail. Kept out of the
+    /// normal stack so they stay grouped on the right edge.
+    private var scrollClipThumbnails: [FloatingThumbnailController] = []
     private var ocrController: OCRResultController?
     private var scrollSectionsControllers: [ScrollCaptureSectionsController] = []
     private var historyMenu: NSMenu?
@@ -315,9 +318,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // something references ScreenshotHistory.shared.
         _ = ScreenshotHistory.shared
 
-        // QuickShot: its fork must never start the stock updater.
+        // QuickShot starts Sparkle only for its own feed. The macshot appcast
+        // would download macshot and replace this app.
         #if QUICKSHOT
-        updaterController = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+        let quickShotHasFeed = UpdateFeedPolicy.dedicatedFeed(from: Bundle.main.infoDictionary ?? [:]) != nil
+        updaterController = SPUStandardUpdaterController(startingUpdater: quickShotHasFeed, updaterDelegate: self, userDriverDelegate: nil)
         #else
         updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
         #endif
@@ -389,10 +394,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             if granted {
                 PermissionOnboardingController.rememberGranted()
                 self.markScreenCaptureURLsReady()
-            } else {
-                #if !QUICKSHOT
+            } else if PermissionOnboardingController.shouldOfferOnLaunch(permissionGranted: granted) {
                 self.showOnboarding()
-                #endif
             }
         }
 
@@ -842,18 +845,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         }
     }
 
-    #if QUICKSHOT
-    @objc private func openQuickShot() { QSCoordinator.shared.showShelf() }
-    #endif
     private func rebuildStatusBarMenu() {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        #if QUICKSHOT
-        let shelf = NSMenuItem(title: "Clipboard History", action: #selector(openQuickShot), keyEquivalent: "")
-        shelf.target = self; HotkeyManager.applyMenuShortcut(for: .clipboardShelf, to: shelf)
-        menu.addItem(shelf); menu.addItem(.separator())
-        #endif
-
         for itemID in CaptureMenuItemID.orderedItems() {
             menu.addItem(makeCaptureMenuItem(itemID))
         }
@@ -1072,7 +1066,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
 
     /// True when floating thumbnails or pin windows are visible.
     var hasVisibleFloatingPanels: Bool {
-        !thumbnailControllers.isEmpty || !pinControllers.isEmpty
+        !thumbnailControllers.isEmpty || !scrollClipThumbnails.isEmpty || !pinControllers.isEmpty
     }
 
     /// Call when a macshot window closes. If no titled windows remain,
@@ -1160,14 +1154,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
 
     // MARK: - Capture
 
-    private static var opensEditorOnlyExplicitly: Bool {
-        #if QUICKSHOT
-        return true
-        #else
-        return false
-        #endif
-    }
-
     @objc private func captureScreen() {
         beginCaptureArea(fromMenu: true)
     }
@@ -1199,17 +1185,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     @objc private func showHistoryOverlay() {
-        if let existing = historyOverlayController {
-            existing.dismiss()
-            historyOverlayController = nil
-            return
-        }
-        let controller = HistoryOverlayController()
-        controller.onDismiss = { [weak self] in
-            self?.historyOverlayController = nil
-        }
-        controller.show()
-        historyOverlayController = controller
+        QSCoordinator.shared.showShelf()
     }
 
     @objc private func captureOCR() {
@@ -1381,6 +1357,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // Hide floating thumbnails so they don't appear in the captured image.
         measureCaptureTiming("hide thumbnails before capture") {
             for tc in thumbnailControllers { tc.hideWindow() }
+            for tc in scrollClipThumbnails { tc.hideWindow() }
         }
 
         let delay = UserDefaults.standard.integer(forKey: "captureDelaySeconds")
@@ -1806,6 +1783,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // Restore hidden thumbnails
         measureCaptureTiming("restore thumbnails") {
             for tc in thumbnailControllers { tc.showWindow() }
+            for tc in scrollClipThumbnails { tc.showWindow() }
         }
         if refocusPreviousApp {
             // Restore AFTER another app takes focus so the stashed windows
@@ -1978,8 +1956,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         alert.runModal()
     }
 
-    func showFloatingThumbnail(image: NSImage, annotationData: CaptureAnnotationData? = nil, historyEntryID: String? = nil) {
-        let enabled = UserDefaults.standard.object(forKey: "showFloatingThumbnail") as? Bool ?? true
+    func showFloatingThumbnail(image: NSImage, annotationData: CaptureAnnotationData? = nil, historyEntryID: String? = nil, edit: (() -> Void)? = nil, prepare: ((FloatingThumbnailController) -> Void)? = nil, force: Bool = false) {
+        let enabled = force || (UserDefaults.standard.object(forKey: "showFloatingThumbnail") as? Bool ?? true)
         guard enabled else { return }
 
         let stacking = UserDefaults.standard.object(forKey: "thumbnailStacking") as? Bool ?? true
@@ -1987,6 +1965,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             // Replace mode: dismiss all existing thumbnails
             thumbnailControllers.forEach { $0.dismiss() }
             thumbnailControllers.removeAll()
+            dismissScrollClips()
         }
 
         guard let screen = NSScreen.preferred else { return }
@@ -2036,6 +2015,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             self.showPin(image: image)
         }
         controller.onEdit = { [weak controller] in
+            if let edit {
+                edit()
+                return
+            }
             guard let controller else { return }
             let image = controller.image
             let id = controller.historyEntryID ?? historyEntryID
@@ -2091,20 +2074,34 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             }
         }
         controller.onCloseAll = { [weak self] in
-            guard let self = self else { return }
-            let all = self.thumbnailControllers
-            self.thumbnailControllers.removeAll()
-            for c in all { c.dismiss() }
+            self?.dismissAllThumbnails()
         }
         controller.onSaveAll = { [weak self] in
             self?.saveAllThumbnailsToFolder()
         }
+        prepare?(controller)
         thumbnailControllers.append(controller)
         controller.show(at: NSPoint(x: xOrigin, y: yOrigin), corner: corner)
     }
 
+    private func dismissAllThumbnails() {
+        let all = thumbnailControllers
+        thumbnailControllers.removeAll()
+        for controller in all { controller.dismiss() }
+        dismissScrollClips()
+    }
+
+    private func dismissScrollClips() {
+        let clips = scrollClipThumbnails
+        scrollClipThumbnails.removeAll()
+        for clip in clips {
+            clip.onDismiss = nil
+            clip.dismiss()
+        }
+    }
+
     private func saveAllThumbnailsToFolder() {
-        let images = thumbnailControllers.map { $0.image }
+        let images = thumbnailControllers.map(\.image) + scrollClipThumbnails.map(\.image)
         guard !images.isEmpty else { return }
 
         let panel = NSOpenPanel()
@@ -2134,9 +2131,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                     }
                     DispatchQueue.main.async {
                         self?.playCopySound()
-                        let all = self?.thumbnailControllers ?? []
-                        self?.thumbnailControllers.removeAll()
-                        for c in all { c.dismiss() }
+                        self?.dismissAllThumbnails()
                     }
                 }
             }
@@ -2598,10 +2593,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     @objc private func checkForUpdates() {
         NSApp.activate(ignoringOtherApps: true)
         #if QUICKSHOT
-        QSCoordinator.shared.report("QuickShot updates are disabled until a dedicated update feed is configured.")
-        #else
-        updaterController.checkForUpdates(nil)
+        if UpdateFeedPolicy.dedicatedFeed(from: Bundle.main.infoDictionary ?? [:]) == nil {
+            QSCoordinator.shared.report("QuickShot updates are disabled until a dedicated update feed is configured.")
+            return
+        }
         #endif
+        updaterController.checkForUpdates(nil)
     }
 
     @objc private func quitApp() {
@@ -2655,8 +2652,9 @@ extension AppDelegate: OverlayWindowControllerDelegate {
                 self?.showFloatingThumbnail(image: image, annotationData: annData, historyEntryID: entryID)
             }
 
-            // "Also open in Editor" preference — open with history entry ID so Done saves back
-            if !Self.opensEditorOnlyExplicitly && UserDefaults.standard.bool(forKey: "quickCaptureOpenEditor") {
+            // "Open in Editor right after selection" — open with history entry ID so Done saves back
+            if QuickCaptureMode.EditorAfterSelection.shouldOpen(
+                preferenceEnabled: UserDefaults.standard.bool(forKey: QuickCaptureMode.EditorAfterSelection.defaultsKey)) {
                 if let data = annotationData {
                     DetachedEditorWindowController.open(
                         image: data.rawImage,
@@ -3036,19 +3034,19 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         if UserDefaults.standard.bool(forKey: "recordWebcam") &&
            AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
             if let existing = existingWebcam {
-                // Reuse the live preview — just lock it in place
-                existing.setDraggable(false)
+                // Reuse the live preview; it stays movable and resizable
+                // inside the recorded area while recording.
+                existing.setDraggable(true)
                 existing.orderFrontRegardless()
                 webcamOverlay = existing
             } else {
                 let overlay = WebcamOverlay(screen: screen)
-                let position = WebcamPosition(rawValue: UserDefaults.standard.string(forKey: "webcamPosition") ?? "bottomRight") ?? .bottomRight
                 let shape = WebcamShape(rawValue: UserDefaults.standard.string(forKey: "webcamShape") ?? "circle") ?? .circle
                 overlay.configure(
-                    position: position, size: WebcamSize.savedPoints,
-                    shape: shape, recordingRect: rect)
+                    position: WebcamPlacement.savedPosition, size: WebcamSize.savedPoints,
+                    shape: shape, recordingRect: rect, freeCenter: WebcamPlacement.savedFreeCenter)
                 overlay.startPreview(deviceUID: UserDefaults.standard.string(forKey: "selectedCameraDeviceUID"))
-                overlay.setDraggable(false)
+                overlay.setDraggable(true)
                 overlay.orderFrontRegardless()
                 webcamOverlay = overlay
             }
@@ -3080,7 +3078,15 @@ extension AppDelegate: OverlayWindowControllerDelegate {
                 let recorder = VideoCameraRecorder()
                 if webcam.startFrameTap({ sample, host in recorder.append(sample, hostTime: host) }) {
                     engine.cameraRecorder = recorder
-                    engine.onCameraFinished = { [weak webcam] in webcam?.stopFrameTap() }
+                    // Moves and resizes during the take are replayed by the editor.
+                    recorder.recordPlacement(frame: webcam.frame, in: rect)
+                    webcam.onFrameChanged = { [weak recorder] frame in
+                        recorder?.recordPlacement(frame: frame, in: rect)
+                    }
+                    engine.onCameraFinished = { [weak webcam] in
+                        webcam?.onFrameChanged = nil
+                        webcam?.stopFrameTap()
+                    }
                     excludeIDs.append(CGWindowID(webcam.windowNumber))
                 }
             }
@@ -3337,7 +3343,7 @@ extension AppDelegate: OverlayWindowControllerDelegate {
     }
 
     func overlayDidRequestStopScrollCapture(_ controller: OverlayWindowController) {
-        scrollCaptureController?.stopSession()
+        scrollCaptureController?.requestStop()
         // onSessionDone fires asynchronously via handleScrollCaptureCompleted
     }
 
@@ -3521,6 +3527,8 @@ extension AppDelegate: OverlayWindowControllerDelegate {
     }
 
     private func handleScrollCaptureCompleted(finalImage: NSImage?) {
+        let warning = scrollCaptureController?.completionWarning
+        let viewportPixels = scrollCaptureController?.viewportPixelHeight ?? 0
         scrollCapturePreviewPanel?.close()
         scrollCapturePreviewPanel = nil
         scrollCaptureOverlayController?.setScrollCaptureState(isActive: false)
@@ -3531,23 +3539,45 @@ extension AppDelegate: OverlayWindowControllerDelegate {
 
         guard let image = finalImage else { return }
 
-        // A long capture should be shared at readable pixel size. Preserve the
-        // full capture in history, and offer overlapping sections without
-        // replacing the user's clipboard with an unreadable giant image.
-        if let sections = ScrollCaptureSectionsController(image: image) {
-            ScreenshotHistory.shared.add(image: image) { [weak sections] saved in
-                if saved { sections?.markOriginalPersisted() }
-            }
-            sections.onClose = { [weak self, weak sections] in
-                self?.scrollSectionsControllers.removeAll { $0 === sections }
-                self?.returnFocusIfNeeded()
-            }
-            scrollSectionsControllers.append(sections)
-            sections.show()
-        } else {
+        let page = ScrollCaptureSections.readablePageHeight(viewportPixels: viewportPixels)
+        let overlap = ScrollCaptureSections.pageOverlap(pageHeight: page)
+        guard let capture = ScrollCaptureSections(image: image, maximumHeight: page, overlap: overlap) else {
             DetachedEditorWindowController.open(image: image, disableBeautify: true)
+            return
         }
-        playCopySound()
+        let splits = capture.sections.count > 1
+        let result = ScrollCaptureSectionsController(capture: capture)
+        let entryID = ScreenshotHistory.shared.add(image: image, captureKind: splits ? "scroll" : nil) { [weak result] saved in
+            if saved { result?.markOriginalPersisted() }
+        }
+        result.onClose = { [weak self, weak result] in
+            self?.scrollSectionsControllers.removeAll { $0 === result }
+            self?.returnFocusIfNeeded()
+        }
+        scrollSectionsControllers.append(result)
+        result.show()
+        if let warning { result.showWarning(warning) }
+        if splits, let entryID {
+            recordScrollPages(capture, groupID: entryID)
+        }
+    }
+
+    private func recordScrollPages(_ capture: ScrollCaptureSections, groupID: String) {
+        Task { @MainActor in
+            let pngs = await Task.detached(priority: .utility) { () -> [Data] in
+                var pages: [Data] = []
+                var remaining = 67_108_864
+                for region in capture.sections {
+                    guard let crop = capture.crop(region),
+                          let png = try? ScrollCaptureSections.pngData(crop),
+                          png.count <= remaining else { return [] }
+                    remaining -= png.count
+                    pages.append(png)
+                }
+                return pages
+            }.value
+            QSCoordinator.shared.recordScrollGroup(pngs: pngs, groupID: groupID)
+        }
     }
 
 }
