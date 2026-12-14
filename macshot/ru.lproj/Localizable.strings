@@ -870,3 +870,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "Поиск эмодзи";
+"Snap webcam to corners when moved" = "Привязывать камеру к углам при перемещении";
+
+"%d selected" = "%d выбрано";
+"Click copies · ⌘ selects" = "Щелчок копирует · ⌘ выбирает";
+"Copy %d" = "Копировать %d";
+"Return copies %d" = "Return копирует %d";
+"⌘ adds · ⇧ range" = "⌘ добавляет · ⇧ выбирает диапазон";

@@ -80,7 +80,11 @@ enum ScrollFrameAnalyzer {
 
     /// Absolute difference of the three colour channels at one pixel.
     private static func pixelDifference(_ a: Frame, _ b: Frame, x: Int, y: Int) -> UInt64? {
-        guard let aOffset = a.offset(x: x, y: y), let bOffset = b.offset(x: x, y: y) else { return nil }
+        pixelDifference(a, b, x: x, yA: y, yB: y)
+    }
+
+    private static func pixelDifference(_ a: Frame, _ b: Frame, x: Int, yA: Int, yB: Int) -> UInt64? {
+        guard let aOffset = a.offset(x: x, y: yA), let bOffset = b.offset(x: x, y: yB) else { return nil }
         let diff = abs(Int(a.bytes[aOffset + a.redOffset]) - Int(b.bytes[bOffset + b.redOffset]))
             + abs(Int(a.bytes[aOffset + a.greenOffset]) - Int(b.bytes[bOffset + b.greenOffset]))
             + abs(Int(a.bytes[aOffset + a.blueOffset]) - Int(b.bytes[bOffset + b.blueOffset]))
@@ -119,28 +123,224 @@ enum ScrollFrameAnalyzer {
         return ScrollFrameAnalyzer.validatedVerticalShift(shift, frameHeight: curImg.height)
     }
 
-    /// Appends a measured scroll without dropping a row at every seam. Return
-    /// nil on failure so the controller retains the last stitched reference.
-    static func appendedImage(existing: CGImage, current: CGImage, offsetPx: Int,
-                              preserveHeader: Bool = false) -> CGImage? {
+    /// Mean per-pixel RGB difference of the rows that a scroll of `offset`
+    /// claims were already on screen. Zero when that distance is the real one.
+    /// A repeated label ("Matcher", "Timeout") can make image registration
+    /// prefer one row of movement; this cost stays high until the values line up.
+    /// Columns that never line up at any distance — a playing GIF or video —
+    /// are left out, so they cannot make the real distance look unmatched.
+    static func verticalOverlapCost(current: CGImage, previous: CGImage, offset: Int,
+                                    headerHeight: Int = 0, rightMarginPx: Int = 0,
+                                    rowStep: Int = 1) -> Int? {
+        guard current.width == previous.width, current.height == previous.height,
+              let currentFrame = frame(for: current), let previousFrame = frame(for: previous) else { return nil }
+        let columns = stableColumns(currentFrame, previousFrame, headerHeight: headerHeight, rightMarginPx: rightMarginPx)
+        guard !columns.isEmpty else { return nil }
+        guard let cost = overlapCost(currentFrame, previousFrame, offset: offset,
+            headerHeight: headerHeight, columns: columns, rowStep: rowStep) else { return nil }
+        return Int(cost)
+    }
+
+    /// Scroll distance whose overlapping rows agree. `hint` is the registration
+    /// estimate. It is kept when those rows already match, and replaced when
+    /// they don't — registration on a list of identical labels often returns
+    /// the row pitch instead of the real scroll.
+    static func bestVerticalOffset(current: CGImage, previous: CGImage, hint: CGFloat,
+                                   headerHeight: Int = 0, rightMarginPx: Int = 0) -> Int? {
+        guard current.width == previous.width, current.height == previous.height,
+              let currentFrame = frame(for: current), let previousFrame = frame(for: previous) else { return nil }
+        let columns = stableColumns(currentFrame, previousFrame, headerHeight: headerHeight, rightMarginPx: rightMarginPx)
+        // Nothing on the page holds still. A viewport that is only a playing
+        // video has no scroll distance to measure, and a guessed one would
+        // invent rows.
+        guard !columns.isEmpty else { return nil }
+        let height = currentFrame.height
+        func cost(_ offset: Int, _ rowStep: Int) -> UInt64? {
+            overlapCost(currentFrame, previousFrame, offset: offset,
+                headerHeight: headerHeight, columns: columns, rowStep: rowStep)
+        }
+
+        let hintPx = Int(round(hint))
+        if hintPx > 0, hintPx < height {
+            var refined: Int?
+            var refinedCost = UInt64.max
+            for candidate in (hintPx - 4)...(hintPx + 4) where candidate > 0 && candidate < height {
+                guard let candidateCost = cost(candidate, 1), candidateCost < refinedCost else { continue }
+                refinedCost = candidateCost
+                refined = candidate
+            }
+            // Already lined up. Trust it even when a repeating pattern also
+            // matches at some other distance. A merely cheap hint is not lined
+            // up: a dark row can sit under the accept bar at the wrong distance.
+            if let refined, refinedCost <= differenceThreshold { return refined }
+        }
+
+        let stride = max(1, height / 80)
+        var coarse: Int?
+        var coarseCost = UInt64.max
+        var candidate = 1
+        while candidate < height {
+            if let candidateCost = cost(candidate, 4), candidateCost < coarseCost {
+                coarseCost = candidateCost
+                coarse = candidate
+            }
+            candidate += stride
+        }
+        guard let coarse else { return nil }
+        var best: Int?
+        var bestCost = UInt64.max
+        let lower = max(1, coarse - stride)
+        let upper = min(height - 1, coarse + stride)
+        for refined in lower...upper {
+            guard let refinedCost = cost(refined, 1), refinedCost < bestCost else { continue }
+            bestCost = refinedCost
+            best = refined
+        }
+        guard let best, bestCost <= 24 else { return nil }
+        return best
+    }
+
+    /// Columns sampled across the page, skipping a scrollbar margin.
+    private static func sampledColumns(width: Int, rightMarginPx: Int) -> [Int] {
+        let lastX = max(1, width - max(0, rightMarginPx))
+        let stepX = max(1, lastX / 24)
+        var columns: [Int] = []
+        var column = 0
+        while column < lastX {
+            columns.append(column)
+            column += stepX
+        }
+        return columns
+    }
+
+    /// First row in a column that is not the same pixel as the previous frame.
+    /// Rows above it are a pinned header or flat fill, and they are not a scroll signal.
+    private static func firstMovedRow(_ current: Frame, _ previous: Frame, column: Int, headerHeight: Int) -> Int {
+        var row = min(max(0, headerHeight), current.height)
+        while row < current.height {
+            guard let difference = pixelDifference(current, previous, x: column, y: row) else { return row }
+            if difference > differenceThreshold { return row }
+            row += 1
+        }
+        return current.height
+    }
+
+    /// Columns whose pixels line up at some vertical distance. A playing GIF
+    /// or video changes in place and also misses every scroll distance, so
+    /// those columns are omitted. The page beside the media still measures.
+    private static func stableColumns(_ current: Frame, _ previous: Frame, headerHeight: Int, rightMarginPx: Int) -> [Int] {
+        sampledColumns(width: current.width, rightMarginPx: rightMarginPx).filter { column in
+            let start = firstMovedRow(current, previous, column: column, headerHeight: headerHeight)
+            guard start < current.height else { return false }
+            var bestFail = 1.0
+            var offset = 1
+            while offset < current.height - start {
+                let fail = shiftFailFraction(current, previous, column: column, offset: offset, startRow: start)
+                if fail < bestFail { bestFail = fail }
+                if bestFail <= 0.25 { return true }
+                offset += 1
+            }
+            return false
+        }
+    }
+
+    /// Share of sampled rows in one column that miss a candidate scroll.
+    /// Returns 1 when this distance is already too noisy, or when the overlap
+    /// is too short to judge.
+    private static func shiftFailFraction(_ current: Frame, _ previous: Frame, column: Int, offset: Int, startRow: Int) -> Double {
+        let end = current.height - offset
+        var row = min(max(startRow, 0), max(0, end - 1))
+        guard end > row else { return 1 }
+        let span = end - row
+        let step = max(1, span / 32)
+        let minimum = min(8, max(1, (span + step - 1) / step))
+        var checked = 0
+        var failed = 0
+        while row < end {
+            if let difference = pixelDifference(current, previous, x: column, yA: row, yB: row + offset) {
+                checked += 1
+                if difference > differenceThreshold { failed += 1 }
+            }
+            if checked >= minimum && Double(failed) / Double(checked) > 0.25 {
+                return Double(failed) / Double(checked)
+            }
+            row += step
+        }
+        guard checked >= minimum else { return 1 }
+        return checked > 0 ? Double(failed) / Double(checked) : 1
+    }
+
+    /// Rows already visible in `previous` after moving `offset` pixels.
+    /// `current`'s bottom `offset` rows are the newly revealed ones, so the
+    /// overlap is everything above them.
+    private static func overlapCost(_ current: Frame, _ previous: Frame, offset: Int,
+                                    headerHeight: Int, columns: [Int], rowStep: Int) -> UInt64? {
+        let height = current.height
+        guard offset > 0, offset < height, rowStep > 0, !columns.isEmpty else { return nil }
+        let end = height - offset
+        // A pinned header matches in place, so it disagrees with every scrolled
+        // overlap and would hide the real distance. Skip it.
+        var row = min(max(0, headerHeight), max(0, end - 1))
+        while row < end {
+            var unchanged = true
+            var counted = 0
+            for column in columns {
+                if let difference = pixelDifference(current, previous, x: column, yA: row, yB: row) {
+                    counted += 1
+                    // One changed glyph is enough. Averaging it into a dark row
+                    // made a whole list look pinned, and the scroll was never measured.
+                    if difference > differenceThreshold { unchanged = false; break }
+                }
+            }
+            if counted == 0 || !unchanged { break }
+            row += 1
+        }
+        // Keep the strongest sample on each row. A dark activity list is mostly
+        // one fill color, and the text is one thin column. Averaging that column
+        // into the fill, or into the strongest tenth of the fill, calls a
+        // one-row mistake a match and the stitch skips the rows in between.
+        var samples: [UInt64] = []
+        while row < end {
+            let previousRow = row + offset
+            for column in columns {
+                if let difference = pixelDifference(current, previous, x: column, yA: row, yB: previousRow) {
+                    samples.append(difference)
+                }
+            }
+            row += rowStep
+        }
+        guard !samples.isEmpty else { return nil }
+        samples.sort()
+        let samplesPerRow = max(1, columns.count)
+        let kept = max(1, samples.count / samplesPerRow)
+        let strongest = samples.suffix(kept)
+        return strongest.reduce(0, +) / UInt64(kept)
+    }
+
+    /// Appends the newly revealed rows at the bottom of the scroll.
+    ///
+    /// The overlap is left as it was. Repainting the whole new frame over it
+    /// copies a sticky header onto the rows that just scrolled off, so those
+    /// rows disappear at every seam. Copy-blend of only the new tail also
+    /// avoids stacking a second translucent copy of the overlap. Return nil
+    /// on failure so the caller retains the last stitched reference.
+    static func appendedImage(existing: CGImage, current: CGImage, offsetPx: Int) -> CGImage? {
         guard existing.width == current.width, existing.height >= current.height,
               offsetPx > 0, offsetPx < current.height else { return nil }
         let (totalHeight, overflow) = existing.height.addingReportingOverflow(offsetPx)
         guard !overflow else { return nil }
         let width = current.width
+        guard let tail = current.cropping(to: CGRect(x: 0, y: current.height - offsetPx, width: width, height: offsetPx)) else {
+            return nil
+        }
         let colorSpace = existing.colorSpace ?? CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         guard let context = CGContext(data: nil, width: width, height: totalHeight,
             bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace, bitmapInfo: bitmapInfo) else { return nil }
         context.interpolationQuality = .none
+        context.setBlendMode(.copy)
         context.draw(existing, in: CGRect(x: 0, y: offsetPx, width: width, height: existing.height))
-        if preserveHeader {
-            guard let strip = current.cropping(to: CGRect(x: 0, y: current.height - offsetPx,
-                width: width, height: offsetPx)) else { return nil }
-            context.draw(strip, in: CGRect(x: 0, y: 0, width: width, height: offsetPx))
-        } else {
-            context.draw(current, in: CGRect(x: 0, y: 0, width: width, height: current.height))
-        }
+        context.draw(tail, in: CGRect(x: 0, y: 0, width: width, height: offsetPx))
         return context.makeImage()
     }
 
@@ -196,6 +396,14 @@ enum ScrollFrameAnalyzer {
         return width
     }
 
+    /// Extra pixels to ignore past a real scrollbar. A wide band of motion is
+    /// a video or a resizing edge, not a scrollbar, so it stays in the frame
+    /// and the column filter decides whether it can be aligned.
+    static func trailingMargin(forScrollbarWidth width: Int) -> Int {
+        guard width >= 3, width <= 40 else { return 0 }
+        return width + 4
+    }
+
     /// How many rows at the top of the frame are unchanged — a pinned header
     /// that must not be stitched in again with every strip.
     ///
@@ -222,5 +430,46 @@ enum ScrollFrameAnalyzer {
             if average > differenceThreshold { return row }
         }
         return a.height
+    }
+}
+
+/// How far automatic scroll capture moves the page between frames.
+///
+/// A "line" wheel event is the wrong unit. In a terminal one line can be a
+/// whole page, and posting another event after a missed stitch is what runs
+/// the text off screen before the next frame can be saved.
+enum ScrollAutoScroll {
+    /// What the last settled frame did, relative to the frame before it.
+    enum Step {
+        /// The new rows were appended.
+        case stitched
+        /// The page did not move. A caret blink counts as this once it settles.
+        case unmoved
+        /// The page moved and the new frame does not overlap the previous one.
+        case lost
+        /// The session ended while this frame was being read.
+        case stopped
+    }
+
+    /// Points to scroll in one step. The fraction stays under half the
+    /// viewport so the next frame still overlaps the previous one.
+    static func stepPoints(viewportPoints: CGFloat, speed: Int) -> CGFloat {
+        guard viewportPoints.isFinite, viewportPoints > 1 else { return 1 }
+        let fraction: CGFloat
+        switch speed {
+        case 1: fraction = 0.22
+        case 2: fraction = 0.30
+        case 4: fraction = 0.42
+        default: fraction = 0.36
+        }
+        return (viewportPoints * min(fraction, 0.45) * 2).rounded() / 2
+    }
+
+    /// A lost overlap ends the capture only when a second settled frame,
+    /// taken without scrolling, still does not line up. A caret that
+    /// settles back to the same pixels is not the end. The retry itself
+    /// does not post a wheel event.
+    static func stopsWithoutAnotherScroll(first: Step, retried: Step) -> Bool {
+        first == .lost && retried == .lost
     }
 }

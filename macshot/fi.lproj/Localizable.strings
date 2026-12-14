@@ -870,3 +870,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "Etsi emojia";
+"Snap webcam to corners when moved" = "Kiinnitä web-kamera kulmiin siirrettäessä";
+
+"%d selected" = "%d valittu";
+"Click copies · ⌘ selects" = "Napsautus kopioi · ⌘ valitsee";
+"Copy %d" = "Kopioi %d";
+"Return copies %d" = "Rivinvaihto kopioi %d";
+"⌘ adds · ⇧ range" = "⌘ lisää · ⇧ valitsee välin";

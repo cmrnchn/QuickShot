@@ -43,35 +43,78 @@ final class ScrollCaptureSections: @unchecked Sendable {
         let original: String
         let sections: [Region]
     }
+    /// One page taller than this is downscaled into unreadability when it is
+    /// handed off as a single image. Taller captures are split first.
+    static let readableMaximumHeight = 2000
+
+    /// A page is one captured screen, unless that screen is already past the
+    /// readable cap. An unknown viewport falls back to the cap.
+    static func readablePageHeight(viewportPixels: Int, maximumHeight: Int = readableMaximumHeight) -> Int {
+        let cap = max(1, maximumHeight)
+        guard viewportPixels > 1 else { return cap }
+        return min(viewportPixels, cap)
+    }
+
+    /// Shared band at each cut. A list row on a retina capture is taller than
+    /// the old 100px seam, so the row has to sit whole inside the next page.
+    static func pageOverlap(pageHeight: Int) -> Int {
+        guard pageHeight > 1 else { return 0 }
+        let seam = max(160, pageHeight / 6)
+        return min(seam, max(1, pageHeight / 3))
+    }
+
     let original: CGImage
     let sections: [Region]
     var pixelWidth: Int { original.width }
     var pixelHeight: Int { original.height }
 
-    init?(image: NSImage, maximumEdge: Int = 2000, overlap: Int = 100) {
+    init?(image: NSImage, maximumHeight: Int = 2000, overlap: Int = 100) {
         guard let original = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         self.original = original
-        sections = Self.regions(width: original.width, height: original.height, maximumEdge: maximumEdge, overlap: overlap)
+        sections = Self.regions(width: original.width, height: original.height, maximumHeight: maximumHeight, overlap: overlap)
     }
 
-    static func regions(width: Int, height: Int, maximumEdge: Int = 2000, overlap: Int = 100) -> [Region] {
+    /// Full-width strips stacked from the top. A wide capture stays one piece across;
+    /// only the height is split, with a small overlap so neighboring strips share a seam.
+    static func regions(width: Int, height: Int, maximumHeight: Int = 2000, overlap: Int = 100) -> [Region] {
         guard width > 0, height > 0 else { return [] }
-        let edge = max(1, maximumEdge)
+        let edge = max(1, maximumHeight)
         let step = max(1, edge - max(0, min(overlap, edge - 1)))
-        func starts(_ length: Int) -> [Int] {
-            guard length > edge else { return [0] }
-            var result = [0]
-            while let last = result.last, last + edge < length {
-                result.append(min(last + step, length - edge))
+        var starts = [0]
+        if height > edge {
+            while let last = starts.last, last + edge < height {
+                starts.append(min(last + step, height - edge))
             }
-            return result
         }
-        var result: [Region] = []
-        for y in starts(height) { for x in starts(width) {
-            result.append(Region(order: result.count + 1, x: x, y: y,
-                                 width: min(edge, width - x), height: min(edge, height - y)))
-        } }
-        return result
+        return starts.enumerated().map { index, y in
+            Region(order: index + 1, x: 0, y: y, width: width, height: min(edge, height - y))
+        }
+    }
+
+    /// One column on the right edge, first clip at the top. Every clip stays
+    /// inside the visible frame, scaled down together when the stack is taller
+    /// than the screen. `aspects` are width / height.
+    static func clipFrames(aspects: [CGFloat],
+                           visibleFrame: NSRect,
+                           maxWidth: CGFloat = 220,
+                           padding: CGFloat = 16,
+                           gap: CGFloat = 6) -> [NSRect] {
+        guard !aspects.isEmpty, visibleFrame.width > 1, visibleFrame.height > 1 else { return [] }
+        let gaps = CGFloat(aspects.count - 1) * gap
+        let availableHeight = max(1, visibleFrame.height - padding * 2 - gaps)
+        let availableWidth = max(1, min(maxWidth, visibleFrame.width - padding * 2))
+        let naturalHeights = aspects.map { availableWidth / max($0, 0.05) }
+        let scale = min(1, availableHeight / naturalHeights.reduce(0, +))
+        let width = availableWidth * scale
+        var y = visibleFrame.maxY - padding
+        let x = visibleFrame.maxX - padding - width
+        return naturalHeights.map { natural in
+            let height = natural * scale
+            y -= height
+            let frame = NSRect(x: x, y: y, width: width, height: height)
+            y -= gap
+            return frame
+        }
     }
 
     func crop(_ region: Region) -> CGImage? {

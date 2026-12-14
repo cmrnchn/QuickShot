@@ -2,27 +2,59 @@ import Cocoa
 import XCTest
 
 final class ScrollCaptureSectionsTests: XCTestCase {
-    func testTilesCoverPixelsInRowMajorOrderWithOverlapAndAlignedEnd() {
+    func testTallCapturesSplitIntoFullWidthStripsFromTheTop() {
         let sections = ScrollCaptureSections.regions(width: 4100, height: 3900)
-        XCTAssertEqual(sections.map(\.x), [0, 1900, 2100, 0, 1900, 2100])
-        XCTAssertEqual(sections.map(\.y), [0, 0, 0, 1900, 1900, 1900])
-        XCTAssertEqual(sections.last?.xEnd, 4100)
+        XCTAssertEqual(sections.map(\.x), [0, 0])
+        XCTAssertEqual(sections.map(\.width), [4100, 4100])
+        XCTAssertEqual(sections.map(\.y), [0, 1900])
+        XCTAssertEqual(sections.map(\.height), [2000, 2000])
         XCTAssertEqual(sections.last?.yEnd, 3900)
         for y in stride(from: 0, to: 3900, by: 37) {
-            for x in stride(from: 0, to: 4100, by: 41) {
-                XCTAssertTrue(sections.contains { x >= $0.x && x < $0.xEnd && y >= $0.y && y < $0.yEnd })
-            }
+            XCTAssertTrue(sections.contains { y >= $0.y && y < $0.yEnd && $0.x == 0 && $0.width == 4100 })
         }
     }
 
-    func testOverlapIsAtLeastRequestedAndEdgesStayBounded() {
+    func testWideShortCaptureStaysOnePiece() {
+        XCTAssertEqual(ScrollCaptureSections.regions(width: 5000, height: 800),
+                       [.init(order: 1, x: 0, y: 0, width: 5000, height: 800)])
+    }
+
+    func testVerticalOverlapIsAtLeastRequestedAndEachStripKeepsTheFullWidth() {
         let regions = ScrollCaptureSections.regions(width: 2100, height: 5801)
-        let firstColumn = regions.filter { $0.x == 0 }
-        for pair in zip(firstColumn, firstColumn.dropFirst()) {
+        XCTAssertFalse(regions.isEmpty)
+        for pair in zip(regions, regions.dropFirst()) {
             XCTAssertGreaterThanOrEqual(pair.0.yEnd - pair.1.y, 100)
+            XCTAssertLessThan(pair.0.y, pair.1.y)
         }
-        XCTAssertEqual(firstColumn.last?.yEnd, 5801)
-        XCTAssertTrue(regions.allSatisfy { $0.width <= 2000 && $0.height <= 2000 })
+        XCTAssertEqual(regions.last?.yEnd, 5801)
+        XCTAssertTrue(regions.allSatisfy { $0.x == 0 && $0.width == 2100 && $0.height <= 2000 })
+    }
+
+    func testReadablePageIsOneScreenUntilThatScreenIsAlreadyTooTall() {
+        XCTAssertEqual(ScrollCaptureSections.readablePageHeight(viewportPixels: 1400), 1400)
+        XCTAssertEqual(ScrollCaptureSections.readablePageHeight(viewportPixels: 5000), 2000)
+        XCTAssertEqual(ScrollCaptureSections.readablePageHeight(viewportPixels: 0), 2000)
+    }
+
+    func testFiveScreensSplitAtThePageAndABoundaryRowStaysWhole() {
+        let page = 1400
+        let overlap = ScrollCaptureSections.pageOverlap(pageHeight: page)
+        XCTAssertGreaterThanOrEqual(overlap, 160)
+        let height = page * 5
+        let regions = ScrollCaptureSections.regions(width: 1134, height: height, maximumHeight: page, overlap: overlap)
+        XCTAssertFalse(regions.isEmpty)
+        XCTAssertEqual(regions.last?.yEnd, height)
+        XCTAssertTrue(regions.allSatisfy { $0.height <= page && $0.x == 0 && $0.width == 1134 })
+        for y in stride(from: 0, to: height, by: 13) {
+            XCTAssertTrue(regions.contains { y >= $0.y && y < $0.yEnd })
+        }
+        for pair in zip(regions, regions.dropFirst()) {
+            let boundary = pair.0.yEnd
+            let rowStart = boundary - overlap / 2
+            let rowEnd = rowStart + overlap
+            XCTAssertTrue(regions.contains { rowStart >= $0.y && rowEnd <= $0.yEnd },
+                          "row \(rowStart)..<\(rowEnd) is cut at \(boundary)")
+        }
     }
 
     func testSmallImageHasOneUnscaledRegion() {
@@ -35,7 +67,7 @@ final class ScrollCaptureSectionsTests: XCTestCase {
             colorSpaceName: .deviceRGB, bytesPerRow: 48, bitsPerPixel: 32))
         let image = NSImage(size: NSSize(width: 6, height: 12))
         image.addRepresentation(bitmap)
-        let capture = try XCTUnwrap(ScrollCaptureSections(image: image, maximumEdge: 10, overlap: 2))
+        let capture = try XCTUnwrap(ScrollCaptureSections(image: image, maximumHeight: 10, overlap: 2))
         let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: parent) }
@@ -85,7 +117,7 @@ final class ScrollCaptureSectionsTests: XCTestCase {
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
             decode: nil, shouldInterpolate: false, intent: .defaultIntent))
         let retina = NSImage(cgImage: source, size: NSSize(width: 8, height: 12))
-        let capture = try XCTUnwrap(ScrollCaptureSections(image: retina, maximumEdge: 10, overlap: 2))
+        let capture = try XCTUnwrap(ScrollCaptureSections(image: retina, maximumHeight: 10, overlap: 2))
         XCTAssertEqual(capture.pixelWidth, 16)
         XCTAssertEqual(capture.pixelHeight, 24)
         for region in capture.sections {

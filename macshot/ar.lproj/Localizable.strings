@@ -872,3 +872,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "بحث عن إيموجي";
+"Snap webcam to corners when moved" = "جذب كاميرا الويب إلى الزوايا عند التحريك";
+
+"%d selected" = "%d محدد";
+"Click copies · ⌘ selects" = "انقر للنسخ · ⌘ للتحديد";
+"Copy %d" = "انسخ %d";
+"Return copies %d" = "Return لنسخ %d";
+"⌘ adds · ⇧ range" = "⌘ للإضافة · ⇧ لتحديد نطاق";

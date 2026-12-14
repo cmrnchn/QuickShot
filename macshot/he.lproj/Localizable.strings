@@ -872,3 +872,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "חיפוש אימוג'י";
+"Snap webcam to corners when moved" = "הצמדת מצלמת הרשת לפינות בעת הזזה";
+
+"%d selected" = "%d נבחר";
+"Click copies · ⌘ selects" = "לחיצה מעתיקה · ⌘ בוחר";
+"Copy %d" = "העתקת %d פריטים";
+"Return copies %d" = "Return מעתיק %d פריטים";
+"⌘ adds · ⇧ range" = "⌘ מוסיף · ⇧ בוחר טווח";

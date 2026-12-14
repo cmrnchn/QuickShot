@@ -872,3 +872,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "Maghanap ng emoji";
+"Snap webcam to corners when moved" = "I-snap ang webcam sa mga sulok kapag inilipat";
+
+"%d selected" = "%d ang napili";
+"Click copies · ⌘ selects" = "I-click para kopyahin · ⌘ para pumili";
+"Copy %d" = "Kopyahin ang %d";
+"Return copies %d" = "Kinokopya ng Return ang %d";
+"⌘ adds · ⇧ range" = "⌘ nagdaragdag · ⇧ pumipili ng hanay";

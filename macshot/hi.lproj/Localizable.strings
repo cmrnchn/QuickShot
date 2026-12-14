@@ -872,3 +872,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "इमोजी खोजें";
+"Snap webcam to corners when moved" = "हिलाने पर वेबकैम को कोनों पर स्नैप करें";
+
+"%d selected" = "%d चयनित";
+"Click copies · ⌘ selects" = "कॉपी करने के लिए क्लिक करें · चुनने के लिए ⌘";
+"Copy %d" = "%d कॉपी करें";
+"Return copies %d" = "Return से %d कॉपी करें";
+"⌘ adds · ⇧ range" = "⌘ जोड़ता है · ⇧ रेंज चुनता है";

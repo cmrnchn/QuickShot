@@ -8088,7 +8088,7 @@ class OverlayView: NSView {
             height: selectionRect.height)
         overlay.configure(
             position: position, size: WebcamSize.savedPoints,
-            shape: shape, recordingRect: screenRect)
+            shape: shape, recordingRect: screenRect, freeCenter: WebcamPlacement.savedFreeCenter)
     }
 
     private func showCameraPermissionAlert() {

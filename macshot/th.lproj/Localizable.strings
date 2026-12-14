@@ -870,3 +870,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "ค้นหาอิโมจิ";
+"Snap webcam to corners when moved" = "ดูดเว็บแคมเข้ามุมเมื่อย้าย";
+
+"%d selected" = "เลือก %d แล้ว";
+"Click copies · ⌘ selects" = "คลิกเพื่อคัดลอก · ⌘ เพื่อเลือก";
+"Copy %d" = "คัดลอก %d รายการ";
+"Return copies %d" = "Return คัดลอก %d รายการ";
+"⌘ adds · ⇧ range" = "⌘ เพิ่ม · ⇧ เลือกช่วง";

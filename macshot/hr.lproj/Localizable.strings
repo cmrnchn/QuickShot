@@ -870,3 +870,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "Traži emoji";
+"Snap webcam to corners when moved" = "Privuci web-kameru kutovima pri pomicanju";
+
+"%d selected" = "%d odabrano";
+"Click copies · ⌘ selects" = "Klik kopira · ⌘ odabire";
+"Copy %d" = "Kopiraj %d";
+"Return copies %d" = "Return kopira %d";
+"⌘ adds · ⇧ range" = "⌘ dodaje · ⇧ odabire raspon";

@@ -870,3 +870,11 @@
 "Saving…" = "Ukladanie…";
 "Scroll capture sections" = "Časti záznamu posúvania";
 "The full original has not been saved. Save all keeps the original and every section." = "Úplný pôvodný záber nebol uložený. Uložiť všetko ponechá pôvodný záber aj každú časť.";
+"Search emoji" = "Hľadať emoji";
+"Snap webcam to corners when moved" = "Prichytiť webkameru k rohom po presunutí";
+
+"%d selected" = "%d vybraných";
+"Click copies · ⌘ selects" = "Kliknutie kopíruje · ⌘ vyberá";
+"Copy %d" = "Kopírovať %d";
+"Return copies %d" = "Return skopíruje %d";
+"⌘ adds · ⇧ range" = "⌘ pridáva · ⇧ vyberá rozsah";

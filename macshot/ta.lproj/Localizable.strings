@@ -872,3 +872,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "ஈமோஜியைத் தேடு";
+"Snap webcam to corners when moved" = "நகர்த்தும்போது வெப்கேமை மூலைகளில் பொருத்து";
+
+"%d selected" = "%d தேர்ந்தெடுக்கப்பட்டது";
+"Click copies · ⌘ selects" = "நகலெடுக்க கிளிக் செய்க · தேர்ந்தெடுக்க ⌘";
+"Copy %d" = "%d உருப்படிகளை நகலெடு";
+"Return copies %d" = "Return மூலம் %d உருப்படிகளை நகலெடு";
+"⌘ adds · ⇧ range" = "⌘ சேர்க்கும் · ⇧ வரம்பைத் தேர்ந்தெடுக்கும்";

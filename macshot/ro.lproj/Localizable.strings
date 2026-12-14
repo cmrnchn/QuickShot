@@ -870,3 +870,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "Caută emoji";
+"Snap webcam to corners when moved" = "Prinde webcam-ul de colțuri la mutare";
+
+"%d selected" = "%d selectat";
+"Click copies · ⌘ selects" = "Clic pentru copiere · ⌘ pentru selectare";
+"Copy %d" = "Copiază %d";
+"Return copies %d" = "Return copiază %d";
+"⌘ adds · ⇧ range" = "⌘ adaugă · ⇧ selectează un interval";

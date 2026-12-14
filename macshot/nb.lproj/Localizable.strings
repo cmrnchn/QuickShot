@@ -870,3 +870,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "Søk etter emoji";
+"Snap webcam to corners when moved" = "Fest webkameraet til hjørnene når det flyttes";
+
+"%d selected" = "%d valgt";
+"Click copies · ⌘ selects" = "Klikk kopierer · ⌘ velger";
+"Copy %d" = "Kopier %d";
+"Return copies %d" = "Retur kopierer %d";
+"⌘ adds · ⇧ range" = "⌘ legger til · ⇧ velger område";

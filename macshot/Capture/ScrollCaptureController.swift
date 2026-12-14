@@ -16,9 +16,8 @@ import Vision
 ///   after each match, keeping memory bounded (no storing all raw strips).
 /// - **Vision-only offset detection** — `VNTranslationalImageRegistrationRequest`
 ///   for pixel-precise scroll offset measurement.
-/// - **`matchNotFoundCount`** tracking — surfaces errors to the user via callbacks
-///   instead of silently failing.
-/// - **Programmatic scrolling** via `CGEventCreateScrollWheelEvent2`.
+/// - **Programmatic scrolling** via one pixel step at a time. A step that
+///   loses overlap is not followed by another wheel event.
 /// - **Frozen header detection** — identifies sticky headers and excludes from stitching.
 /// - **Scrollbar exclusion** — auto-detects scrollbar width, excludes from comparisons.
 /// - **Max height: 30,000 pixels** (configurable via UserDefaults).
@@ -30,6 +29,9 @@ final class ScrollCaptureController {
     private(set) var stripCount: Int = 0
     private(set) var stitchedImage: CGImage?
     private(set) var stitchedPixelSize: CGSize = .zero
+    /// Pixel height of one captured screen. Page screenshots are cut to this,
+    /// capped so a single page stays readable.
+    private(set) var viewportPixelHeight: Int = 0
     private(set) var isActive: Bool = false
     private(set) var frozenTopHeight: CGFloat = 0
     private var isCancelled: Bool = false
@@ -80,8 +82,6 @@ final class ScrollCaptureController {
     private var rightMarginDetected: Bool = false
 
     // Match tracking
-    private var matchNotFoundCount: Int = 0
-    private let maxMatchNotFound: Int = 8  // stop after 8 consecutive failures
     private var didReportFirstMatch: Bool = false
     private var hasScrolledOnce: Bool = false
     private var consecutiveZeroShifts: Int = 0
@@ -142,7 +142,6 @@ final class ScrollCaptureController {
 
         // Find the target window under the capture region
         resolveTargetWindow()
-        resolveTargetApp()
 
         // Capture first settled frame
         guard let firstFrame = await captureSettledFrame() else {
@@ -160,7 +159,6 @@ final class ScrollCaptureController {
         headerDetectionSamples = 0
         rightMarginPx = 0
         rightMarginDetected = false
-        matchNotFoundCount = 0
         didReportFirstMatch = false
         hasScrolledOnce = false
         consecutiveZeroShifts = 0
@@ -169,6 +167,7 @@ final class ScrollCaptureController {
 
         stitchedImage = firstFrame
         stitchedPixelSize = CGSize(width: CGFloat(firstFrame.width), height: CGFloat(firstFrame.height))
+        viewportPixelHeight = firstFrame.height
         emitPreview()
         onStripAdded?(stripCount)
 
@@ -176,6 +175,32 @@ final class ScrollCaptureController {
             startAutoScroll()
         } else {
             startManualScrollMonitors()
+        }
+    }
+
+    private var finishingManually = false
+    private(set) var completionWarning: String?
+
+    func requestStop() {
+        guard isActive, !autoScrollActive else { stopSession(); return }
+        guard !finishingManually else { return }
+        finishingManually = true
+        settlementTimer?.invalidate()
+        settlementTimer = nil
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            while self.isActive && self.isCapturing {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+            guard self.isActive else { return }
+            self.isCapturing = true
+            let result = await self.captureAndCompare()
+            self.isCapturing = false
+            guard self.isActive else { return }
+            if result == .lost || result == .stopped {
+                self.completionWarning = "Scroll capture stopped early. The preview contains the rows QuickShot could match."
+            }
+            self.stopSession()
         }
     }
 
@@ -254,37 +279,8 @@ final class ScrollCaptureController {
             let cgRect = CGRect(x: x, y: y, width: w, height: h)
 
             if cgRect.contains(CGPoint(x: centerX, y: centerY)) {
-                targetWindowID = CGWindowID(winID)
-                return
-            }
-        }
-    }
-
-    private func resolveTargetApp() {
-        let centerX = captureRectCG.midX
-        let centerY = captureRectCG.midY
-
-        guard let windowList = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
-        ) as? [[String: Any]] else { return }
-
-        let excluded = Set(excludedWindowIDs)
-        for info in windowList {
-            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                  let boundsDict = info[kCGWindowBounds as String] as? [String: CGFloat],
-                  let winID = info[kCGWindowNumber as String] as? Int,
-                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
-                  !excluded.contains(CGWindowID(winID))
-            else { continue }
-
-            let x = boundsDict["X"] ?? 0
-            let y = boundsDict["Y"] ?? 0
-            let w = boundsDict["Width"] ?? 0
-            let h = boundsDict["Height"] ?? 0
-            let cgRect = CGRect(x: x, y: y, width: w, height: h)
-
-            if cgRect.contains(CGPoint(x: centerX, y: centerY)) {
-                targetAppPID = pid
+                targetAppPID = info[kCGWindowOwnerPID as String] as? pid_t ?? 0
+                if cgRect.contains(captureRectCG) { targetWindowID = CGWindowID(winID) }
                 return
             }
         }
@@ -300,26 +296,31 @@ final class ScrollCaptureController {
     /// Captures the screen region using CGWindowListCreateImage.
     /// Returns a complete, compositor-finished snapshot — no stream management needed.
     private func captureFrame() -> CGImage? {
-        let excludeSet = Set(excludedWindowIDs)
-        let listOption: CGWindowListOption = [.optionOnScreenBelowWindow]
-        let windowID = excludeSet.isEmpty ? kCGNullWindowID : (excludeSet.first ?? kCGNullWindowID)
+        if targetWindowID != kCGNullWindowID {
+            return CGWindowListCreateImage(captureRectCG, .optionIncludingWindow, targetWindowID, .boundsIgnoreFraming)
+        }
+        let options: CGWindowListOption = [.optionOnScreenOnly]
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let excluded = Set(excludedWindowIDs)
+        let windows = list.compactMap { $0[kCGWindowNumber as String] as? NSNumber }
+            .filter { !excluded.contains($0.uint32Value) }
+        return CGImage(windowListFromArrayScreenBounds: captureRectCG, windowArray: windows as CFArray, imageOption: .boundsIgnoreFraming)
 
-        let imageOption: CGWindowImageOption = [.boundsIgnoreFraming]
-
-        guard let image = CGWindowListCreateImage(
-            captureRectCG, listOption, windowID, imageOption
-        ) else { return nil }
-
-        return image
     }
 
-    /// Captures a settled frame: grabs frames until two consecutive pixel buffers
-    /// match byte-for-byte. Used for initial capture and manual scroll mode.
-    private func captureSettledFrame(requireStable: Bool = false) async -> CGImage? {
+    /// Captures a settled frame: prefers two consecutive pixel-identical buffers,
+    /// but returns the latest complete compositor frame when a live region (a
+    /// caret, clock, video, or animated scrollbar) prevents byte-for-byte
+    /// equality. Requiring perfect equality made auto-scroll declare repeated
+    /// failures after only a few small wheel bursts, so it stopped before a
+    /// viewport had been captured.
+    private func captureSettledFrame() async -> CGImage? {
         var previousCG: CGImage? = nil
         var waitNs: UInt64 = 20_000_000
 
-        for _ in 0..<30 {
+        // Ten samples give normal scroll animations time to finish without
+        // turning a blinking caret into a multi-second stall per scroll step.
+        for _ in 0..<10 {
             guard !isCancelled, !Task.isCancelled else { return nil }
             guard let cg = captureFrame() else {
                 try? await Task.sleep(nanoseconds: 30_000_000)
@@ -340,12 +341,15 @@ final class ScrollCaptureController {
             waitNs = min(waitNs * 3 / 2, 80_000_000)
         }
 
-        return requireStable ? nil : previousCG
+        // Offset registration still needs to verify the overlap before this
+        // fallback can be appended to the capture.
+        return previousCG
     }
 
     // MARK: - Auto-scroll
 
     private func startAutoScroll() {
+        guard isActive, !finishingManually else { return }
         autoScrollActive = true
         onAutoScrollStarted?()
 
@@ -356,89 +360,149 @@ final class ScrollCaptureController {
 
         activateTargetApp()
 
-        let linesPerTick: Int32
-        switch autoScrollSpeed {
-        case 1: linesPerTick = 1
-        case 2: linesPerTick = 1
-        case 4: linesPerTick = 2
-        default: linesPerTick = 1
-        }
-
-        let burstCount: Int
-        switch autoScrollSpeed {
-        case 1: burstCount = 1
-        case 2: burstCount = 2
-        case 4: burstCount = 4
-        default: burstCount = 3
-        }
+        let viewportPoints = CGFloat(max(viewportPixelHeight, 1)) / max(backingScale, 1)
+        let step = ScrollAutoScroll.stepPoints(viewportPoints: viewportPoints, speed: autoScrollSpeed)
 
         autoScrollTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard let self = self, self.isActive, self.autoScrollActive else { return }
-            await self.autoScrollLoop(linesPerTick: linesPerTick, burstCount: burstCount)
+            await self.autoScrollLoop(stepPoints: step)
         }
     }
 
-    /// Core auto-scroll loop: scroll → captureAndCompare → repeat.
-    private func autoScrollLoop(linesPerTick: Int32, burstCount: Int) async {
+    /// One step, then wait until that step is stitched. A missed stitch does
+    /// not post another wheel event: that second event is what ran the text
+    /// off the screen while the capture stopped.
+    private func autoScrollLoop(stepPoints: CGFloat) async {
+        var lineFallback = false
+        var unmovedBeforeFirstStitch = 0
+
         while isActive && autoScrollActive {
-            // Post scroll event(s)
-            for _ in 0..<burstCount {
-                if let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
-                                       wheel1: -linesPerTick, wheel2: 0, wheel3: 0) {
-                    event.post(tap: .cghidEventTap)
-                }
-            }
-
-            // captureAndCompare: settle, capture, compare, stitch.
-            // `isCapturing` serializes this against a manual settledCapture
-            // that may still be running — both mutate shotA/mergedImage/
-            // stripCount around their suspension points.
-            if isCapturing {
+            while isCapturing {
                 try? await Task.sleep(nanoseconds: 20_000_000)
-                continue
+                if !isActive || !autoScrollActive { return }
             }
-            isCapturing = true
-            let success = await captureAndCompare()
-            isCapturing = false
 
-            if !success {
-                matchNotFoundCount += 1
-                if matchNotFoundCount >= maxMatchNotFound {
-                    stopSession()
-                    return
-                }
+            guard canSendScroll else {
+                completionWarning = "Automatic scrolling stopped because the pointer left the capture area or the original window lost focus."
+                stopSession()
+                return
+            }
+            if lineFallback {
+                postLineScroll(lines: 1)
             } else {
-                matchNotFoundCount = 0
+                await postPixelScroll(points: stepPoints)
             }
+            if !isActive || !autoScrollActive { return }
 
-            // Check max height
-            if let merged = mergedImage, maxScrollHeight > 0 {
-                if merged.height >= maxScrollHeight {
+            let outcome = await stitchSettledFrame()
+            if !isActive || !autoScrollActive { return }
+
+            switch outcome {
+            case .stitched:
+                unmovedBeforeFirstStitch = 0
+            case .unmoved:
+                if !hasScrolledOnce && consecutiveZeroShifts >= 8 {
+                    completionWarning = "The selected area did not scroll."
                     stopSession()
                     return
                 }
+                if !didReportFirstMatch {
+                    unmovedBeforeFirstStitch += 1
+                    if unmovedBeforeFirstStitch >= 2 { lineFallback = true }
+                }
+            case .lost:
+                let retried = await stitchSettledFrame()
+                if !isActive || !autoScrollActive { return }
+                if retried == .stitched {
+                    unmovedBeforeFirstStitch = 0
+                } else if ScrollAutoScroll.stopsWithoutAnotherScroll(first: .lost, retried: retried) {
+                    completionWarning = "Scroll capture stopped early. The preview contains the rows QuickShot could match."
+                    stopSession()
+                    return
+                }
+            case .stopped:
+                completionWarning = "QuickShot could no longer read the selected area. The preview contains the rows captured so far."
+                stopSession()
+                return
             }
 
-            // Small breathing room
-            try? await Task.sleep(nanoseconds: 10_000_000)
+            if let merged = mergedImage, maxScrollHeight > 0, merged.height >= maxScrollHeight {
+                stopSession()
+                return
+            }
+
+            try? await Task.sleep(nanoseconds: 40_000_000)
         }
+    }
+
+    /// Pixel step in small pieces with an explicit end phase. One instant
+    /// delta of a few hundred points is a flick: the terminal coasts and the
+    /// text is gone before the next frame. `points` is in screen points.
+    private func postPixelScroll(points: CGFloat) async {
+        let total = max(1, Int(points.rounded()))
+        var sent = 0
+        var first = true
+        while sent < total {
+            if !isActive || !autoScrollActive { return }
+            let piece = min(24, total - sent)
+            postScrollEvent(delta: Int32(-piece), units: .pixel, phase: first ? 1 : 2)
+            first = false
+            sent += piece
+            try? await Task.sleep(nanoseconds: 16_000_000)
+        }
+        postScrollEvent(delta: 0, units: .pixel, phase: 4)
+    }
+
+    /// One line, used only when pixel steps do not move the target at all.
+    private func postLineScroll(lines: Int32) {
+        postScrollEvent(delta: -max(1, lines), units: .line, phase: 0)
+    }
+
+    private var canSendScroll: Bool {
+        targetAppPID != 0 &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == targetAppPID &&
+            captureRect.contains(NSEvent.mouseLocation)
+    }
+
+    private func postScrollEvent(delta: Int32, units: CGScrollEventUnit, phase: Int64) {
+        guard canSendScroll, let event = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 1,
+                                  wheel1: delta, wheel2: 0, wheel3: 0) else { return }
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: units == .pixel ? 1 : 0)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        if units == .pixel {
+            event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
+            event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(delta))
+        }
+        event.post(tap: .cghidEventTap)
+    }
+
+    private func stitchSettledFrame() async -> ScrollAutoScroll.Step {
+        while isCapturing {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            if !isActive || !autoScrollActive { return .stopped }
+        }
+        isCapturing = true
+        let outcome = await captureAndCompare()
+        isCapturing = false
+        return outcome
     }
 
     /// The core capture-and-compare cycle.
-    /// Waits for pixel-perfect settlement via pixel comparison, then computes the scroll
-    /// offset via Vision and merges new content into the accumulated image.
-    /// Returns true if a match was found, false if no shift detected.
-    private func captureAndCompare() async -> Bool {
+    /// Waits for the frame to settle, then measures the scroll and appends
+    /// the new rows. A frame that moved without an overlap is `.lost`. A
+    /// frame that did not move is `.unmoved`. Neither result posts a scroll.
+    private func captureAndCompare() async -> ScrollAutoScroll.Step {
         // Initial delay for scroll animation to begin
         try? await Task.sleep(nanoseconds: 50_000_000)  // 50ms
 
-        guard let currentFrame = await captureSettledFrame(requireStable: true), isActive, !Task.isCancelled else { return false }
+        guard let currentFrame = await captureSettledFrame(), isActive, !Task.isCancelled else { return .stopped }
         guard let previousFrame = shotA ?? mergedImage?.cropping(to: CGRect(
             x: 0, y: 0, width: currentFrame.width, height: currentFrame.height
         )) else {
             shotA = currentFrame
-            return false
+            return .unmoved
         }
 
         // Scrollbar detection (once)
@@ -448,15 +512,14 @@ final class ScrollCaptureController {
 
         // Compute offset via Vision
         guard let offset = visionShift(current: currentFrame, previous: previousFrame) else {
-            consecutiveZeroShifts += 1
-            if hasScrolledOnce && consecutiveZeroShifts >= maxZeroShiftsBeforeStop {
-                stopSession()
+            if await framesMatch(currentFrame, previousFrame) {
+                return noteUnmoved()
             }
-            return false
+            return .lost
         }
 
         let offsetPx = Int(round(offset))
-        guard offsetPx > 0 else { return false }
+        guard offsetPx > 0 else { return noteUnmoved() }
 
         // This is a settled frame: preserve even a short final scroll at the
         // bottom of a page. The manual in-motion path still accumulates tiny
@@ -474,7 +537,7 @@ final class ScrollCaptureController {
         let safeOffset = offsetPx
 
         // Incremental stitch: merge new content into mergedImage
-        guard mergeNewContent(currentFrame: currentFrame, offsetPx: safeOffset) else { return false }
+        guard mergeNewContent(currentFrame: currentFrame, offsetPx: safeOffset) else { return .lost }
 
         shotA = currentFrame
         stripCount += 1
@@ -483,7 +546,26 @@ final class ScrollCaptureController {
         emitPreview()
         onStripAdded?(stripCount)
 
-        return true
+        return .stitched
+    }
+
+    /// The page did not move. After a real scroll has been stitched, several
+    /// of these in a row means the bottom of the page.
+    private func noteUnmoved() -> ScrollAutoScroll.Step {
+        consecutiveZeroShifts += 1
+        if hasScrolledOnce && consecutiveZeroShifts >= maxZeroShiftsBeforeStop {
+            stopSession()
+            return .stopped
+        }
+        return .unmoved
+    }
+
+    private func framesMatch(_ current: CGImage, _ previous: CGImage) async -> Bool {
+        await withCheckedContinuation { continuation in
+            captureQueue.async {
+                continuation.resume(returning: ScrollFrameAnalyzer.pixelsEqual(current: current, previous: previous))
+            }
+        }
     }
 
     /// Merges the newly-scrolled content from `currentFrame` into `mergedImage`.
@@ -492,7 +574,7 @@ final class ScrollCaptureController {
     private func mergeNewContent(currentFrame: CGImage, offsetPx: Int) -> Bool {
         guard let existing = mergedImage,
               let merged = ScrollFrameAnalyzer.appendedImage(existing: existing, current: currentFrame,
-                offsetPx: offsetPx, preserveHeader: headerDetectionDone && headerHeight > 0) else { return false }
+                offsetPx: offsetPx) else { return false }
         mergedImage = merged
         stitchedImage = merged
         stitchedPixelSize = CGSize(width: CGFloat(merged.width), height: CGFloat(merged.height))
@@ -505,6 +587,7 @@ final class ScrollCaptureController {
     }
 
     func toggleAutoScroll() {
+        guard isActive, !finishingManually else { return }
         if autoScrollActive {
             stopAutoScroll()
             startManualScrollMonitors()
@@ -529,7 +612,7 @@ final class ScrollCaptureController {
     }
 
     private func onManualScrollEvent() {
-        guard isActive else { return }
+        guard isActive, !finishingManually else { return }
 
         // After scrolling stops, do a final settled capture (pixel comparison)
         settlementTimer?.invalidate()
@@ -571,9 +654,8 @@ final class ScrollCaptureController {
         let offsetPx = Int(round(offset))
         guard offsetPx > 0 else { return }
 
-        let minShift = currentFrame.height / 10
-        if offsetPx < minShift { return }
-
+        // A short move still has to be stitched. Ignoring it left shotA behind,
+        // and the next frame could jump past a whole screen of rows.
         hasScrolledOnce = true
         consecutiveZeroShifts = 0
 
@@ -590,6 +672,7 @@ final class ScrollCaptureController {
 
         emitPreview()
         onStripAdded?(stripCount)
+        if maxScrollHeight > 0, stitchedPixelSize.height >= CGFloat(maxScrollHeight) { stopSession() }
     }
 
     /// Final settled capture after scrolling stops — uses full pixel settlement.
@@ -598,7 +681,11 @@ final class ScrollCaptureController {
         isCapturing = true
         defer { isCapturing = false }
 
-        let _ = await captureAndCompare()
+        let outcome = await captureAndCompare()
+        if outcome == .lost && isActive && !finishingManually {
+            completionWarning = "Scroll capture stopped early. The preview contains the rows QuickShot could match."
+            stopSession()
+        }
     }
 
     // MARK: - Vision shift detection
@@ -606,8 +693,13 @@ final class ScrollCaptureController {
     /// Vision framework translational image registration.
     /// Crops out frozen header and/or scrollbar for more accurate results.
     private func visionShift(current: CGImage, previous: CGImage) -> CGFloat? {
-        ScrollFrameAnalyzer.registeredVerticalShift(current: current, previous: previous,
-            headerHeight: headerDetectionDone ? headerHeight : 0, rightMarginPx: rightMarginPx)
+        let header = headerDetectionDone ? headerHeight : 0
+        let hint = ScrollFrameAnalyzer.registeredVerticalShift(current: current, previous: previous,
+            headerHeight: header, rightMarginPx: rightMarginPx) ?? 0
+        guard let offset = ScrollFrameAnalyzer.bestVerticalOffset(current: current, previous: previous,
+            hint: hint, headerHeight: header, rightMarginPx: rightMarginPx),
+              current.height - offset - header >= max(8, current.height / 12) else { return nil }
+        return CGFloat(offset)
     }
 
     // MARK: - Scrollbar detection
@@ -619,9 +711,7 @@ final class ScrollCaptureController {
         guard let scrollbarWidth = ScrollFrameAnalyzer.scrollbarWidth(current: current, previous: previous) else { return }
         rightMarginDetected = true
 
-        if scrollbarWidth >= 3 && scrollbarWidth <= 40 {
-            rightMarginPx = scrollbarWidth + 4
-        }
+        rightMarginPx = ScrollFrameAnalyzer.trailingMargin(forScrollbarWidth: scrollbarWidth)
     }
 
     // MARK: - Header (frozen region) detection

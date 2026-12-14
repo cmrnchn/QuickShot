@@ -872,3 +872,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "搜索表情符号";
+"Snap webcam to corners when moved" = "移动时将摄像头吸附到角落";
+
+"%d selected" = "已选择 %d";
+"Click copies · ⌘ selects" = "点按复制 · ⌘ 选择";
+"Copy %d" = "复制 %d 项";
+"Return copies %d" = "按 Return 复制 %d 项";
+"⌘ adds · ⇧ range" = "⌘ 添加 · ⇧ 选择范围";

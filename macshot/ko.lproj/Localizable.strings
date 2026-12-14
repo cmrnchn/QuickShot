@@ -872,3 +872,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "이모지 검색";
+"Snap webcam to corners when moved" = "이동하면 웹캠을 모서리에 맞추기";
+
+"%d selected" = "%d 선택됨";
+"Click copies · ⌘ selects" = "클릭하여 복사 · ⌘로 선택";
+"Copy %d" = "%d개 복사";
+"Return copies %d" = "Return으로 %d개 복사";
+"⌘ adds · ⇧ range" = "⌘로 추가 · ⇧로 범위 선택";

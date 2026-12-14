@@ -872,3 +872,11 @@
 "Saving…" = "Salvando…";
 "Scroll capture sections" = "Seções da captura de rolagem";
 "The full original has not been saved. Save all keeps the original and every section." = "O original completo não foi salvo. Salvar tudo mantém o original e cada seção.";
+"Search emoji" = "Buscar emoji";
+"Snap webcam to corners when moved" = "Encaixar a webcam nos cantos ao mover";
+
+"%d selected" = "%d selecionado";
+"Click copies · ⌘ selects" = "Clique para copiar · ⌘ para selecionar";
+"Copy %d" = "Copiar %d";
+"Return copies %d" = "Pressione Return para copiar %d";
+"⌘ adds · ⇧ range" = "⌘ para adicionar · ⇧ para selecionar um intervalo";

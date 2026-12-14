@@ -872,3 +872,11 @@
 "Saving…" = "Saving…";
 "Scroll capture sections" = "Scroll capture sections";
 "The full original has not been saved. Save all keeps the original and every section." = "The full original has not been saved. Save all keeps the original and every section.";
+"Search emoji" = "Αναζήτηση emoji";
+"Snap webcam to corners when moved" = "Κούμπωμα της webcam στις γωνίες κατά τη μετακίνηση";
+
+"%d selected" = "%d επιλεγμένο";
+"Click copies · ⌘ selects" = "Κλικ για αντιγραφή · ⌘ για επιλογή";
+"Copy %d" = "Αντιγραφή %d";
+"Return copies %d" = "Το Return αντιγράφει %d";
+"⌘ adds · ⇧ range" = "⌘ προσθέτει · ⇧ επιλέγει εύρος";

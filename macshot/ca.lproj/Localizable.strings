@@ -872,3 +872,11 @@
 "Saving…" = "S'està desant…";
 "Scroll capture sections" = "Seccions de la captura de desplaçament";
 "The full original has not been saved. Save all keeps the original and every section." = "L'original complet no s'ha desat. Desa-ho tot conserva l'original i cada secció.";
+"Search emoji" = "Cerca un emoji";
+"Snap webcam to corners when moved" = "Ajusta la càmera web a les cantonades en moure-la";
+
+"%d selected" = "%d seleccionat";
+"Click copies · ⌘ selects" = "Clic per copiar · ⌘ per seleccionar";
+"Copy %d" = "Copia %d";
+"Return copies %d" = "Retorn copia %d";
+"⌘ adds · ⇧ range" = "⌘ afegeix · ⇧ selecciona un interval";
