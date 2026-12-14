@@ -142,6 +142,24 @@ final class ImageSaveServiceTests: XCTestCase {
         }
     }
 
+    func testPersistedQuickCaptureModesAreHonored() {
+        let modes: [QuickCaptureMode] = [.saveToFile, .copyImage, .saveAndCopyImage, .doNothing, .saveAndCopyPath]
+        for mode in modes {
+            withDefaults([QuickCaptureMode.userDefaultsKey: mode.rawValue]) {
+                XCTAssertEqual(QuickCaptureMode.current, mode)
+            }
+        }
+    }
+
+    func testEditorOpensAfterSelectionOnlyWhenThePreferenceIsOn() {
+        XCTAssertFalse(QuickCaptureMode.EditorAfterSelection.shouldOpen(preferenceEnabled: false))
+        XCTAssertTrue(QuickCaptureMode.EditorAfterSelection.shouldOpen(preferenceEnabled: true))
+        withDefaults([QuickCaptureMode.EditorAfterSelection.defaultsKey: true]) {
+            XCTAssertTrue(QuickCaptureMode.EditorAfterSelection.shouldOpen(
+                preferenceEnabled: UserDefaults.standard.bool(forKey: QuickCaptureMode.EditorAfterSelection.defaultsKey)))
+        }
+    }
+
     // MARK: - Failure reporting
 
     func testConcurrentSavesAreCoordinatedAndKeepEveryDistinctImage() throws {

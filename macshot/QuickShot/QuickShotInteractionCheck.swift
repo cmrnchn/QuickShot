@@ -207,6 +207,7 @@ final class QSInteractionCheckDelegate: NSObject, NSApplicationDelegate {
         record("native-vertical-flip-undo", originalBottom != originalTop && flippedBottom == originalTop && imagePixel(at: NSPoint(x: 40, y: 40)) == originalBottom,
                "Vertical flip exchanges asymmetric generated pixel regions and undo restores source")
         checks.append(["name": "native-translate-overlay", "status": "untested", "detail": "Translation is an async OCR/service action, not a drawing gesture; isolated service fixtures cover it separately"])
+        try checkHistory(in: output)
         // Scroll capture is screen-region based. Do not invoke unless the user
         // opted into it explicitly; normal interaction check stays isolated.
         if ProcessInfo.processInfo.arguments.contains("--include-scroll-fixture") {
@@ -218,6 +219,60 @@ final class QSInteractionCheckDelegate: NSObject, NSApplicationDelegate {
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("report.json"))
         print("QUICKSHOT_INTERACTION_CHECK_REPORT \(output.appendingPathComponent("report.json").path)")
     }
+    private func checkHistory(in output: URL) throws {
+        let board = NSPasteboard(name: .init("QuickShotHistoryFixture-" + UUID().uuidString))
+        defer { board.releaseGlobally() }
+        let coordinator = QSCoordinator(directory: output.appendingPathComponent("isolated-history"), pasteboard: board)
+        let history = QSHistoryShelfController(coordinator: coordinator)
+        defer { history.close() }
+        history.present()
+        guard let window = history.window,
+              let shelf = window.initialFirstResponder as? QSClipboardShelfView else {
+            record("history-window", false, "Production history did not mount its shelf.")
+            return
+        }
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
+        func snapshot(_ name: String) throws {
+            guard let root = window.contentView,
+                  let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) else {
+                throw QSError.message("History could not render into a bitmap.")
+            }
+            root.cacheDisplay(in: root.bounds, to: bitmap)
+            guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                throw QSError.message("History snapshot could not be encoded.")
+            }
+            try png.write(to: output.appendingPathComponent(name + ".png"))
+        }
+        let searchable = descendants(shelf).contains { $0 is NSSearchField && !$0.isHidden && $0.frame.width > 0 }
+        let emptyNote = descendants(shelf).compactMap { $0 as? NSTextField }.contains {
+            $0.stringValue == "Copies and captures show up here." && $0.frame.height > 0
+        }
+        record("history-empty", window.isVisible && window.alphaValue == 1 && searchable && emptyNote,
+               "Production history shows search and the empty-state message.")
+        try snapshot("history-empty")
+        coordinator.items = try (1...60).map { try QSClipboardItem(text: "Generated clipboard card \($0)") }
+        coordinator.selected = coordinator.items.first
+        coordinator.refresh()
+        window.contentView?.layoutSubtreeIfNeeded()
+        let views = descendants(shelf)
+        let visibleCards = views.compactMap { $0 as? QSClipboardCardView }.filter { $0.visibleRect.height > 0 }
+        let verticalScroll = views.compactMap { $0 as? NSScrollView }.contains {
+            $0.hasVerticalScroller && ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height
+        }
+        record("history-populated", !visibleCards.isEmpty && verticalScroll,
+               "Production history shows generated cards and a scrollable vertical grid.")
+        try snapshot("history-populated")
+        if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                       timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                       characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8) {
+            window.sendEvent(event)
+        }
+        record("history-keyboard-copy", board.string(forType: .string) == coordinator.items.first?.text,
+               "AppKit routes Cmd+C on a focused history card to a private pasteboard.")
+    }
+
     private func imageFixture() -> NSImage {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 300, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 1600, bitsPerPixel: 32)!
         NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
@@ -266,7 +321,7 @@ final class QSInteractionCheckDelegate: NSObject, NSApplicationDelegate {
         let initialOrigin = scroll.contentView.bounds.origin
         let controller = ScrollCaptureController(captureRect: rect, screen: screen)
         scrollController = controller
-        var done = false; var result: NSImage?; var interrupted = false
+        var done = false; var result: NSImage?; var interrupted = false; var timedOut = false
         controller.onSessionDone = { image in result = image; done = true }
         let deadline = Date().addingTimeInterval(12)
         let watchdog = Task { @MainActor in
@@ -274,7 +329,7 @@ final class QSInteractionCheckDelegate: NSObject, NSApplicationDelegate {
                 if NSWorkspace.shared.frontmostApplication?.processIdentifier != ownPID || NSApp.keyWindow !== window || !window.isVisible || window.isMiniaturized {
                     interrupted = true; controller.cancelSession(); done = true; break
                 }
-                if Date() >= deadline { controller.stopSession(); done = true; break }
+                if Date() >= deadline { timedOut = true; controller.stopSession(); done = true; break }
                 try? await Task.sleep(nanoseconds: 20_000_000)
             }
         }
@@ -286,8 +341,43 @@ final class QSInteractionCheckDelegate: NSObject, NSApplicationDelegate {
         if interrupted {
             checks.append(["name": "production-scroll-stitch", "status": "blocked", "detail": "User changed foreground window; diagnostic cancelled. " + scrollDetails])
         } else {
-            record("production-scroll-stitch", (result?.size.height ?? 0) > rect.height + 30 && controller.stripCount > 1, "Production session yielded \(controller.stripCount) strips, output height \(result?.size.height ?? 0), viewport \(rect.height); exhaustive row integrity untested. " + scrollDetails)
+            record("production-scroll-stitch", !timedOut && (result?.size.height ?? 0) > rect.height + 30 && controller.stripCount > 1, "Production session yielded \(controller.stripCount) strips, output height \(result?.size.height ?? 0), viewport \(rect.height); exhaustive row integrity untested. " + scrollDetails)
         }
+
+        guard !interrupted,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == ownPID,
+              NSApp.keyWindow === window else { return }
+        isolatedDefaults?.set(false, forKey: "scrollAutoScrollEnabled")
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        window.displayIfNeeded()
+        let manual = ScrollCaptureController(captureRect: rect, screen: screen)
+        scrollController = manual
+        var stopped = false
+        var manualResult: NSImage?
+        manual.onSessionDone = { image in manualResult = image; stopped = true }
+        await manual.startSession()
+        let finalScroll: CGFloat = 110
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: finalScroll))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        window.displayIfNeeded()
+        manual.requestStop()
+        let stopDeadline = Date().addingTimeInterval(4)
+        while !stopped && Date() < stopDeadline {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier != ownPID || NSApp.keyWindow !== window {
+                manual.cancelSession()
+                checks.append(["name": "production-scroll-final-viewport", "status": "blocked", "detail": "Generated fixture lost focus."])
+                return
+            }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let expectedHeight = CGFloat(manual.viewportPixelHeight) / screen.backingScaleFactor + finalScroll
+        let actualHeight = manualResult?.size.height ?? 0
+        record("production-scroll-final-viewport", stopped && abs(actualHeight - expectedHeight) <= 2 && manual.completionWarning == nil,
+               "Stopped immediately after scrolling the generated viewport 110 points. Expected \(expectedHeight), got \(actualHeight).")
+        manual.cancelSession()
+        scrollController = nil
+
     }
 }
 @MainActor

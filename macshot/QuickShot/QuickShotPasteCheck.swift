@@ -74,7 +74,9 @@ final class QSPasteCheckDelegate: AppDelegate {
                 let known = ["Copied text", "Copied; destination changed before paste.", "Copied. The original destination is unavailable; paste manually.", "Copied. No paste key is available in this keyboard layout; paste manually.", "Copied. Enable Accessibility for QuickShot to paste automatically, or press Cmd+V yourself."]
                 self?.events.append(["event": "status", "message": known.contains(message) ? message : "other status"])
             } // Only fixed production status strings may enter this report.
-            local.selected = try QSClipboardItem(text: fixture, source: "Generated paste check")
+            let item = try QSClipboardItem(text: fixture, source: "Generated paste check")
+            local.items = [item]
+            local.selected = item
             recordFocus("beforeShelf")
             local.showShelf()
             recordFocus("afterShelf")
@@ -83,7 +85,14 @@ final class QSPasteCheckDelegate: AppDelegate {
             // Preserve intervening user clipboard changes instead of overwriting them.
             guard pb.changeCount == initialChange else { throw QSError.message("Clipboard changed before the generated paste.") }
             recordFocus("beforePaste")
-            local.pasteSelected(); ownedChange = pb.changeCount
+            guard let history = NSApp.windows.first(where: { $0.isVisible && $0.initialFirstResponder is QSClipboardShelfView }),
+                  let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                               timestamp: 0, windowNumber: history.windowNumber, context: nil,
+                                               characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) else {
+                throw QSError.message("Production history did not present a focused shelf.")
+            }
+            history.sendEvent(enter)
+            ownedChange = pb.changeCount
             recordFocus("immediatelyAfterPaste")
             try await Task.sleep(nanoseconds: 250_000_000)
             recordFocus("afterPasteGuard")

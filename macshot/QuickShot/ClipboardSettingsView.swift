@@ -10,6 +10,8 @@ final class QSClipboardSettingsView: NSView {
         pause.state = coordinator.monitor.paused ? .on : .off
         let excluded = NSTextField(string: coordinator.monitor.excludedApps.sorted().joined(separator: ", "))
         let storage = QSUI.label("Loading storage limits…", size: 13)
+        let plain = NSButton(checkboxWithTitle: "Always paste as plain text", target: nil, action: nil)
+        plain.state = UserDefaults.standard.bool(forKey: QSPastePolicy.alwaysPlainDefaultsKey) ? .on : .off
         let feedback = QSUI.label("Changes apply when you save.", size: 12)
         func group(_ title: String, _ views: [NSView]) -> NSView {
             let content = QSUI.stack([QSUI.label(title, size: 16, bold: true)] + views, spacing: 8)
@@ -18,19 +20,20 @@ final class QSClipboardSettingsView: NSView {
             QSUI.surface(card, color: NSColor.textBackgroundColor, radius: 8)
             return card
         }
-        let storageCard = group("Local storage", [storage, QSUI.label("Pinned items are retained outside the rolling history limit. Review items in the clipboard shelf before deleting them.", size: 12), QSButton("Open clipboard shelf") { [weak coordinator] in coordinator?.showShelf() }])
+        let storageCard = group("Local storage", [storage, QSUI.label("Pinned items are retained outside the rolling history limit. Review items in History before deleting them.", size: 12), QSButton("Open History") { [weak coordinator] in coordinator?.showShelf() }])
         var rows: [NSView] = [QSUI.label(storageOnly ? "Storage" : "Clipboard", size: 22, bold: true)]
         if !storageOnly {
-            rows += [group("Monitoring", [pause, QSUI.label("Copied content stays on this Mac. Concealed password-manager clipboard items are skipped.", size: 12)]), group("Appearance", [QSUI.label("Open the shelf with its shortcut or the menu bar. Copying does not automatically open it.", size: 13)]), group("Excluded apps", [QSUI.label("Application bundle IDs, separated by commas", size: 12), excluded])]
+            rows += [group("Monitoring", [pause, QSUI.label("Copied content stays on this Mac. Concealed password-manager clipboard items are skipped.", size: 12)]), group("Paste", [plain, QSUI.label("Shift swaps this while History is open. Images stay images, and a link keeps its address.", size: 12)]), group("Appearance", [QSUI.label("Open History from the menu bar or its shortcut. Copying does not automatically open it.", size: 13)]), group("Excluded apps", [QSUI.label("Application bundle IDs, separated by commas", size: 12), excluded])]
         }
         rows.append(storageCard)
         if !storageOnly {
-            let save = QSButton("Save clipboard settings") { [weak coordinator, weak pause, weak excluded, weak feedback] in
+            let save = QSButton("Save clipboard settings") { [weak coordinator, weak pause, weak excluded, weak plain, weak feedback] in
                 guard let coordinator, let pause, let excluded else { return }
                 coordinator.monitor.paused = pause.state == .on
                 coordinator.monitor.excludedApps = Set(excluded.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
                 UserDefaults.standard.set(coordinator.monitor.paused, forKey: "qsPaused")
                 UserDefaults.standard.set(Array(coordinator.monitor.excludedApps), forKey: "qsExcludedApps")
+                UserDefaults.standard.set(plain?.state == .on, forKey: QSPastePolicy.alwaysPlainDefaultsKey)
                 feedback?.stringValue = "Clipboard settings saved."
             }
             save.isPrimary = true; rows += [QSUI.stack([save, feedback], vertical: false)]

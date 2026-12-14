@@ -33,6 +33,11 @@ class PermissionOnboardingController: NSWindowController {
         defaults.set(true, forKey: grantedBeforeKey)
     }
 
+    /// First launch and a later denial both offer the permission window.
+    static func shouldOfferOnLaunch(permissionGranted: Bool) -> Bool {
+        !permissionGranted
+    }
+
     // MARK: - Init
 
     private static func windowRect(returningUser: Bool) -> NSRect {

@@ -5,6 +5,11 @@ import XCTest
 /// again; they should see a reassuring "turn it back on" window, not a
 /// first-run welcome.
 final class PermissionOnboardingTests: XCTestCase {
+    func testLaunchOffersOnboardingUntilScreenRecordingIsGranted() {
+        XCTAssertTrue(PermissionOnboardingController.shouldOfferOnLaunch(permissionGranted: false))
+        XCTAssertFalse(PermissionOnboardingController.shouldOfferOnLaunch(permissionGranted: true))
+    }
+
     func testReturningUserDetection() {
         withDefaults(["SUHasLaunchedBefore": nil, "screenRecordingGrantedBefore": nil]) {
             XCTAssertFalse(PermissionOnboardingController.isReturningUser())

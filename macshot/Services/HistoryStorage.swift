@@ -10,12 +10,15 @@ struct HistoryRecord: Codable, Sendable {
     let lastEditedAt: Date?
     /// Nil reads legacy flat files. Each new save publishes a complete revision.
     let revision: String?
+    /// "scroll" is the long stitched scrolling capture. Nil is a still image.
+    let captureKind: String?
 
     nonisolated init(id: String, fileExtension: String, timestamp: Date, pixelWidth: Int, pixelHeight: Int,
-                    hasAnnotations: Bool?, lastEditedAt: Date?, revision: String? = nil) {
+                    hasAnnotations: Bool?, lastEditedAt: Date?, revision: String? = nil, captureKind: String? = nil) {
         self.id = id; self.fileExtension = fileExtension; self.timestamp = timestamp
         self.pixelWidth = pixelWidth; self.pixelHeight = pixelHeight
         self.hasAnnotations = hasAnnotations; self.lastEditedAt = lastEditedAt; self.revision = revision
+        self.captureKind = captureKind == "scroll" ? "scroll" : nil
     }
 
     nonisolated init(from decoder: Decoder) throws {
@@ -44,6 +47,7 @@ struct HistoryRecord: Codable, Sendable {
             }
             revision = value
         } else { revision = nil }
+        captureKind = c.decodeOptional(.captureKind) == "scroll" ? "scroll" : nil
     }
 
     nonisolated func encode(to encoder: Encoder) throws {
@@ -52,9 +56,10 @@ struct HistoryRecord: Codable, Sendable {
         try c.encode(timestamp, forKey: .timestamp); try c.encode(pixelWidth, forKey: .pixelWidth)
         try c.encode(pixelHeight, forKey: .pixelHeight); try c.encodeIfPresent(hasAnnotations, forKey: .hasAnnotations)
         try c.encodeIfPresent(lastEditedAt, forKey: .lastEditedAt); try c.encodeIfPresent(revision, forKey: .revision)
+        try c.encodeIfPresent(captureKind, forKey: .captureKind)
     }
     private enum CodingKeys: String, CodingKey {
-        case id, fileExtension, timestamp, pixelWidth, pixelHeight, hasAnnotations, lastEditedAt, revision
+        case id, fileExtension, timestamp, pixelWidth, pixelHeight, hasAnnotations, lastEditedAt, revision, captureKind
     }
 
     nonisolated func url(in directory: URL, suffix: String = "") -> URL {

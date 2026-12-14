@@ -31,7 +31,8 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                     history.window?.appearance = NSAppearance(named: appearance); history.present()
                     try snapshot(history.window, root.appendingPathComponent("wide-history-\(appearance.rawValue).png"))
-                    guard (history.window?.frame.width ?? 0) <= 1100 else { throw QSError.message("History is too wide: actual \(history.window?.frame.width ?? 0), expected \(NSScreen.preferredVisibleFrame.width).") }
+                    let expected = QSHistoryLayout.frame(in: NSScreen.preferredVisibleFrame)
+                    guard abs((history.window?.frame.width ?? 0) - expected.width) < 2 else { throw QSError.message("History width \(history.window?.frame.width ?? 0) does not span the screen (\(expected.width)).") }
                 }
                 guard !NSApp.windows.contains(where: { $0.isVisible && $0.title.contains("Editor") }) else { throw QSError.message("Selecting history opened an editor automatically.") }
                 history.window?.orderOut(nil)
@@ -74,7 +75,7 @@ final class QSProbeDelegate: NSObject, NSApplicationDelegate {
                 guard !NSApp.windows.contains(where: { $0.isVisible }) else { throw QSError.message("Copying opened a window without the shortcut.") }
                 c.showShelf()
                 guard history.window?.isVisible == false else { throw QSError.message("Probe history unexpectedly reopened.") }
-                guard NSApp.windows.contains(where: { $0.isVisible && $0.title.contains("Clipboard History") }) else { throw QSError.message("Explicit shelf action did not open history.") }
+                guard NSApp.windows.contains(where: { $0.isVisible && $0.title.contains("QuickShot · History") }) else { throw QSError.message("Explicit shelf action did not open history.") }
                 let settings = SettingsWindowController()
                 if ProcessInfo.processInfo.environment["QS_PROBE_MINIMUM"] == "1", let window = settings.window { window.setFrame(NSRect(origin: window.frame.origin, size: window.minSize), display: false) }
                 for appearance in [NSAppearance.Name.aqua, .darkAqua] {

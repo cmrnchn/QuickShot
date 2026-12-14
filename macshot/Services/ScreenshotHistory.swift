@@ -11,6 +11,8 @@ struct HistoryEntry {
     var hasAnnotations: Bool = false  // true if editable raw data is saved alongside
     var thumbnail: NSImage?  // lazily cached, tiny
     var revision: String? = nil
+    /// "scroll" marks the long stitched scrolling capture. Nil is a still image.
+    var captureKind: String? = nil
 
     /// The time used for "order by last edit": the most recent of edit/creation.
     var effectiveSortDate: Date { lastEditedAt ?? timestamp }
@@ -93,7 +95,7 @@ final class ScreenshotHistory {
     /// entries.first: saving is asynchronous, and history may be disabled.
     @discardableResult
     func add(image: NSImage, rawImage: NSImage? = nil, annotations: [Annotation]? = nil,
-             editState: CaptureEditState? = nil, completion: ((Bool) -> Void)? = nil) -> String? {
+             editState: CaptureEditState? = nil, captureKind: String? = nil, completion: ((Bool) -> Void)? = nil) -> String? {
         let limit = maxEntries
         guard limit > 0 else { completion?(false); return nil }
         do {
@@ -102,7 +104,8 @@ final class ScreenshotHistory {
                                                     annotations: annotations, editState: editState)
             let record = HistoryRecord(id: UUID().uuidString, fileExtension: "png", timestamp: Date(),
                 pixelWidth: snapshot.composited.pixels.width, pixelHeight: snapshot.composited.pixels.height,
-                hasAnnotations: snapshot.isEditable ? true : nil, lastEditedAt: nil, revision: UUID().uuidString)
+                hasAnnotations: snapshot.isEditable ? true : nil, lastEditedAt: nil, revision: UUID().uuidString,
+                captureKind: captureKind)
             try save(record, snapshot: snapshot, maximum: limit, completion: completion)
             return record.id
         } catch {
@@ -124,7 +127,8 @@ final class ScreenshotHistory {
                                                     annotations: annotations, editState: editState)
             let record = HistoryRecord(id: id, fileExtension: "png", timestamp: previous.timestamp,
                 pixelWidth: snapshot.composited.pixels.width, pixelHeight: snapshot.composited.pixels.height,
-                hasAnnotations: snapshot.isEditable ? true : nil, lastEditedAt: Date(), revision: UUID().uuidString)
+                hasAnnotations: snapshot.isEditable ? true : nil, lastEditedAt: Date(), revision: UUID().uuidString,
+                captureKind: previous.captureKind)
             try save(record, snapshot: snapshot, maximum: maxEntries, completion: completion)
         } catch { report(error); completion?(false) }
     }
@@ -206,7 +210,8 @@ final class ScreenshotHistory {
             .filter { hiddenIDs[$0.id] == nil }.map {
                 HistoryEntry(id: $0.id, fileExtension: $0.fileExtension, timestamp: $0.timestamp,
                     lastEditedAt: $0.lastEditedAt, pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight,
-                    hasAnnotations: $0.hasAnnotations ?? false, thumbnail: nil, revision: $0.revision)
+                    hasAnnotations: $0.hasAnnotations ?? false, thumbnail: nil, revision: $0.revision,
+                    captureKind: $0.captureKind)
             }
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
@@ -239,13 +244,30 @@ final class ScreenshotHistory {
         committedRecords.first(where: { $0.id == entry.id }) ?? HistoryRecord(id: entry.id,
             fileExtension: entry.fileExtension, timestamp: entry.timestamp, pixelWidth: entry.pixelWidth,
             pixelHeight: entry.pixelHeight, hasAnnotations: entry.hasAnnotations,
-            lastEditedAt: entry.lastEditedAt, revision: entry.revision)
+            lastEditedAt: entry.lastEditedAt, revision: entry.revision, captureKind: entry.captureKind)
     }
     func fileURL(for entry: HistoryEntry) -> URL { record(for: entry).url(in: historyDir) }
     func sidecarURL(for entry: HistoryEntry, suffix: String) -> URL { record(for: entry).url(in: historyDir, suffix: suffix) }
     func copyEntry(at index: Int) {
         guard entries.indices.contains(index), let image = loadImage(for: entries[index]) else { return }
         ImageEncoder.copyToClipboard(image)
+    }
+
+    /// One capture uses the PNG and TIFF clipboard path. Several captures are written as images, never as sandbox file URLs.
+    func copyEntries(ids: [String]) {
+        var images: [NSImage] = []
+        for id in ids {
+            guard let entry = entries.first(where: { $0.id == id }), let image = loadImage(for: entry) else { continue }
+            images.append(image)
+        }
+        guard !images.isEmpty else { return }
+        if images.count == 1 {
+            ImageEncoder.copyToClipboard(images[0])
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects(images)
     }
     func loadImage(for entry: HistoryEntry) -> NSImage? { image(at: fileURL(for: entry)) }
     func loadRawImage(for entry: HistoryEntry) -> NSImage? {

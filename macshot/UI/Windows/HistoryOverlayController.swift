@@ -6,7 +6,8 @@ private final class KeyablePanel: NSPanel {
 }
 
 /// Drop-down panel showing recent screenshot history as a horizontal scrolling strip.
-/// Slides down from the top of the screen. Left-click to copy, right-click for more actions,
+/// Slides down from the top of the screen. A plain click copies one capture.
+/// Command-click toggles a selection and Shift-click extends it; Return and Command-C copy every selected capture.
 /// ESC or click outside to dismiss.
 final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
 
@@ -18,7 +19,10 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
     // Quick Look state
     private var quickLookEntryIndex: Int = -1
 
-    private static let panelHeight: CGFloat = 240
+    private static let panelHeight: CGFloat = 300
+    private var localClicks: Any?
+    private var globalClicks: Any?
+    private var dismissed = false
     private static let animationDuration: TimeInterval = 0.12
 
     func show() {
@@ -45,8 +49,8 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
         // Panel window — starts above screen, slides down
         let menuBarHeight = screen.frame.height - screen.visibleFrame.height
             - screen.visibleFrame.origin.y + screen.frame.origin.y
-        let panelWidth = min(screen.frame.width - 40, 1200)
-        let panelX = screen.frame.midX - panelWidth / 2
+        let panelWidth = max(320, screen.visibleFrame.width - 16)
+        let panelX = screen.visibleFrame.minX + 8
         let panelY = screen.frame.maxY - menuBarHeight
 
         let startFrame = NSRect(x: panelX, y: panelY,
@@ -92,6 +96,32 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
             name: NSApplication.didResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(historyDidChange),
             name: ScreenshotHistory.didChange, object: ScreenshotHistory.shared)
+        installOutsideClickMonitors()
+    }
+
+    private func installOutsideClickMonitors() {
+        removeOutsideClickMonitors()
+        localClicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            self?.dismissIfClickIsOutside(event)
+            return event
+        }
+        globalClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.dismiss()
+        }
+    }
+
+    private func removeOutsideClickMonitors() {
+        if let localClicks { NSEvent.removeMonitor(localClicks); self.localClicks = nil }
+        if let globalClicks { NSEvent.removeMonitor(globalClicks); self.globalClicks = nil }
+    }
+
+    private func dismissIfClickIsOutside(_ event: NSEvent) {
+        guard let panel, let eventWindow = event.window else { return }
+        if String(describing: type(of: eventWindow)).contains("Menu") { return }
+        if eventWindow === panel || eventWindow === backdropWindow { return }
+        let point = eventWindow.convertPoint(toScreen: event.locationInWindow)
+        if panel.frame.contains(point) { return }
+        dismiss()
     }
 
     @objc private func historyDidChange() { contentView?.loadEntries() }
@@ -118,6 +148,9 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
     }
 
     private func dismiss(immediate: Bool) {
+        guard !dismissed else { return }
+        dismissed = true
+        removeOutsideClickMonitors()
         NotificationCenter.default.removeObserver(self, name: ScreenshotHistory.didChange, object: nil)
         NotificationCenter.default.removeObserver(self,
             name: NSApplication.didResignActiveNotification, object: nil)
@@ -165,12 +198,27 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
 
     func copyAndDismiss(index: Int) {
         ScreenshotHistory.shared.copyEntry(at: index)
+        playCopySound()
+        dismiss()
+    }
+
+    func copyEntriesAndDismiss(ids: [String]) {
+        guard !ids.isEmpty else { return }
+        if ids.count == 1, let index = ScreenshotHistory.shared.entries.firstIndex(where: { $0.id == ids[0] }) {
+            copyAndDismiss(index: index)
+            return
+        }
+        ScreenshotHistory.shared.copyEntries(ids: ids)
+        playCopySound()
+        dismiss()
+    }
+
+    private func playCopySound() {
         let soundEnabled = UserDefaults.standard.object(forKey: "playCopySound") as? Bool ?? true
         if soundEnabled {
             AppDelegate.captureSound?.stop()
             AppDelegate.captureSound?.play()
         }
-        dismiss()
     }
 
     func deleteEntry(index: Int) {
@@ -295,17 +343,25 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
 
     // MARK: - Context Menu
 
-    func showContextMenu(for globalIndex: Int, at point: NSPoint, in view: NSView) {
+    func showContextMenu(for globalIndex: Int, selectedIDs: [String] = [], at point: NSPoint, in view: NSView) {
         let entries = ScreenshotHistory.shared.entries
         guard globalIndex >= 0, globalIndex < entries.count else { return }
         let fileURL = ScreenshotHistory.shared.fileURL(for: entries[globalIndex])
 
         let menu = NSMenu()
 
-        let copyItem = ImageContextMenu.item(title: L("Copy"), symbolName: "doc.on.doc", action: #selector(contextCopy(_:)), target: self, keyEquivalent: "c")
-        copyItem.keyEquivalentModifierMask = [.command]
-        copyItem.tag = globalIndex
-        menu.addItem(copyItem)
+        let entryID = entries[globalIndex].id
+        if selectedIDs.count > 1, selectedIDs.contains(entryID) {
+            let copyItem = ImageContextMenu.item(title: String(format: L("Copy %d"), selectedIDs.count), symbolName: "doc.on.doc", action: #selector(contextCopySelected(_:)), target: self, keyEquivalent: "c")
+            copyItem.keyEquivalentModifierMask = [.command]
+            copyItem.representedObject = selectedIDs
+            menu.addItem(copyItem)
+        } else {
+            let copyItem = ImageContextMenu.item(title: L("Copy"), symbolName: "doc.on.doc", action: #selector(contextCopy(_:)), target: self, keyEquivalent: "c")
+            copyItem.keyEquivalentModifierMask = [.command]
+            copyItem.tag = globalIndex
+            menu.addItem(copyItem)
+        }
 
         let saveItem = ImageContextMenu.item(title: L("Save As..."), symbolName: "square.and.arrow.down", action: #selector(contextSave(_:)), target: self, keyEquivalent: "s")
         saveItem.keyEquivalentModifierMask = [.command]
@@ -361,6 +417,9 @@ final class HistoryOverlayController: NSObject, QLPreviewPanelDataSource, QLPrev
     }
 
     @objc private func contextCopy(_ sender: NSMenuItem) { copyAndDismiss(index: sender.tag) }
+    @objc private func contextCopySelected(_ sender: NSMenuItem) {
+        copyEntriesAndDismiss(ids: sender.representedObject as? [String] ?? [])
+    }
     @objc private func contextSave(_ sender: NSMenuItem) { saveToFile(index: sender.tag) }
     @objc private func contextOpenEditor(_ sender: NSMenuItem) { openInEditor(index: sender.tag) }
     @objc private func contextPin(_ sender: NSMenuItem) { pinToScreen(index: sender.tag) }
@@ -460,15 +519,13 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
     private static let previewPrefetchLookahead = 12
     private var cardRects: [NSRect] = []
     /// Filtered-index of the card the mouse is currently over, or -1.
-    /// Only drives the darkened overlay + "Click to copy" hint now — the
-    /// accent outline comes from `selectedIndex` so hover and keyboard
-    /// navigation never fight over which card is highlighted.
+    /// Drives the darkened overlay and the hint. It does not change a selection
+    /// once Command-click or Shift-click has added cards.
     private var hoveredIndex: Int = -1
-    /// Unified selection: updated by arrow keys AND by mouse hover. The
-    /// outlined card is always `selectedIndex`, so arrow keys always step
-    /// from whatever the mouse is pointing at. Hint overlay is keyed off
-    /// `hoveredIndex` separately. -1 until loadEntries lands a default.
+    /// Keyboard anchor as a filtered index. Arrow keys and a still-empty
+    /// selection follow this. Multi-selection membership lives in `selection`.
     private var selectedIndex: Int = -1
+    private var selection = QSHistoryMultiSelect.empty
     private var activeFilter: HistoryFilter = .all
     private var filterTabRects: [NSRect] = []
 
@@ -483,8 +540,8 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
     private static let dragThreshold: CGFloat = 4
 
     // Layout constants
-    private static let cardWidth: CGFloat = 200
-    private static let cardHeight: CGFloat = 160
+    private static let cardWidth: CGFloat = 248
+    private static let cardHeight: CGFloat = 210
     private static let cardGap: CGFloat = 14
     private static let sidePadding: CGFloat = 24
     private static let topBarHeight: CGFloat = 50
@@ -645,9 +702,9 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
             activeFilter.matches(entry) ? i : nil
         }
         scrollOffset = 0
-        // Default keyboard focus to the leftmost (most recent) card so the user
-        // can immediately arrow/Enter without moving the mouse.
-        selectedIndex = filteredIndices.isEmpty ? -1 : 0
+        let ids = filteredIDs()
+        selection = QSHistoryMultiSelect.reconcile(current: selection, idsInOrder: ids)
+        selectedIndex = QSHistoryMultiSelect.focusIndex(selection, idsInOrder: ids)
         layoutCards()
         prefetchPreviewsAroundVisible()
         needsDisplay = true
@@ -704,12 +761,9 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
 
             let entry = entries[globalIndex]
             let isHovered = (fi == hoveredIndex)
-            // Hover and keyboard selection share one outline: `selectedIndex`
-            // always follows the hovered card, so there's never a flicker
-            // when the mouse moves over a different card than the arrow-key
-            // selection.
-            let isSelected = (fi == selectedIndex)
-            drawCard(entry: entry, rect: rect, isHovered: isHovered, isSelected: isSelected)
+            let inSet = selection.ids.contains(entry.id)
+            let isSelected = inSet || (selection.ids.isEmpty && fi == selectedIndex)
+            drawCard(entry: entry, rect: rect, isHovered: isHovered, isSelected: isSelected, badge: selection.ids.count > 1 && inSet)
         }
 
         drawScrollFades(in: cardClip)
@@ -768,6 +822,16 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
             x += tabWidths[i] + tabGap
         }
 
+        if selection.ids.count > 1 {
+            let label = String(format: L("%d selected"), selection.ids.count) as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.8),
+            ]
+            let size = label.size(withAttributes: attrs)
+            label.draw(at: NSPoint(x: Self.sidePadding, y: tabY + (tabH - size.height) / 2), withAttributes: attrs)
+        }
+
         // Trash button (top-right)
         let trashSize: CGFloat = 22
         let trashRect = NSRect(
@@ -800,32 +864,34 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
         }
     }
 
-    private func drawCard(entry: HistoryEntry, rect: NSRect, isHovered: Bool, isSelected: Bool) {
+    private func drawCard(entry: HistoryEntry, rect: NSRect, isHovered: Bool, isSelected: Bool, badge: Bool) {
         // Card background — same slight lift for hover OR keyboard selection
         // so both states feel equivalent.
         let lifted = isHovered || isSelected
+        let mark = QSCaptureMark.history(fileExtension: entry.fileExtension, captureKind: entry.captureKind)
+        let kindTitle = L(mark.title)
         let bgColor = lifted
             ? NSColor.white.withAlphaComponent(0.12)
             : NSColor.white.withAlphaComponent(0.05)
         bgColor.setFill()
         NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10).fill()
 
-        // Accent outline for hover AND keyboard selection.
-        if lifted {
-            ToolbarLayout.accentColor.withAlphaComponent(0.7).setStroke()
-            let border = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
-            border.lineWidth = 1.5
-            border.stroke()
-        }
+        // The capture type owns the outline. Hover and keyboard selection stay brighter.
+        mark.color.withAlphaComponent(lifted ? 0.95 : 0.55).setStroke()
+        let border = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
+        border.lineWidth = lifted ? 2 : 1.5
+        border.stroke()
 
-        // Image area
+        // Image area sits below the kind chip. The view is flipped, so a chip
+        // drawn first would be covered by the picture.
         let imgPad: CGFloat = 8
         let labelH: CGFloat = 28
+        let kindBand: CGFloat = 34
         let imgArea = NSRect(
             x: rect.minX + imgPad,
-            y: rect.minY + imgPad,
+            y: rect.minY + kindBand,
             width: rect.width - imgPad * 2,
-            height: rect.height - labelH - imgPad)
+            height: rect.height - labelH - kindBand)
 
         if let img = cachedPreview(for: entry) {
             let aspect = img.size.width / max(img.size.height, 1)
@@ -853,8 +919,15 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
                 NSColor.black.withAlphaComponent(0.35).setFill()
                 clipPath.fill()
 
-                // Hint text
-                let hint = L("Click to copy · Drag to app") as NSString
+                let hintText: String
+                if selection.ids.count > 1, selection.ids.contains(entry.id) {
+                    hintText = String(format: L("Return copies %d"), selection.ids.count)
+                } else if selection.ids.isEmpty {
+                    hintText = L("Click copies · ⌘ selects")
+                } else {
+                    hintText = L("⌘ adds · ⇧ range")
+                }
+                let hint = hintText as NSString
                 let hintAttrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
                     .foregroundColor: NSColor.white.withAlphaComponent(0.9),
@@ -868,6 +941,24 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
             // Loading placeholder
             NSColor.white.withAlphaComponent(0.03).setFill()
             NSBezierPath(roundedRect: imgArea, xRadius: 6, yRadius: 6).fill()
+        }
+
+        let chipFont = NSFont.systemFont(ofSize: 11, weight: .bold)
+        let chipText = kindTitle as NSString
+        let chipSize = chipText.size(withAttributes: [.font: chipFont])
+        let chip = NSRect(x: rect.minX + 10, y: rect.minY + 8, width: chipSize.width + 16, height: chipSize.height + 6)
+        mark.color.setFill()
+        NSBezierPath(roundedRect: chip, xRadius: chip.height / 2, yRadius: chip.height / 2).fill()
+        let chipStyle = NSMutableParagraphStyle()
+        chipStyle.alignment = .center
+        chipText.draw(in: chip.insetBy(dx: 0, dy: 3), withAttributes: [.font: chipFont, .foregroundColor: NSColor.white, .paragraphStyle: chipStyle])
+
+        if badge {
+            let mark = NSRect(x: rect.maxX - 26, y: rect.minY + 10, width: 16, height: 16)
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: mark).fill()
+            ToolbarLayout.accentColor.setFill()
+            NSBezierPath(ovalIn: mark.insetBy(dx: 4, dy: 4)).fill()
         }
 
         // Label
@@ -952,12 +1043,16 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
 
         if newHovered != hoveredIndex {
             hoveredIndex = newHovered
-            // Keep keyboard selection in sync with the hovered card so arrow
-            // keys step from wherever the mouse last pointed. When the mouse
-            // leaves all cards we keep the prior selection — otherwise arrow
-            // nav would reset to -1 every time the cursor drifted off.
-            if newHovered >= 0 {
+            // An empty selection still follows the pointer so Return and Shift-click
+            // start from the card under the mouse. A built selection keeps its anchor.
+            if QSHistoryMultiSelect.hoverMovesAnchor(selectedCount: selection.ids.count), newHovered >= 0 {
                 selectedIndex = newHovered
+                if let id = idAtFilterIndex(newHovered) {
+                    selection.anchorID = id
+                    selection.focusID = id
+                }
+                NSCursor.pointingHand.set()
+            } else if newHovered >= 0 {
                 NSCursor.pointingHand.set()
             } else {
                 NSCursor.arrow.set()
@@ -995,26 +1090,28 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
               filterIndex < cardRects.count else { return }
         let globalIndex = filteredIndices[filterIndex]
         guard entries.indices.contains(globalIndex) else { return }
-        let entry = entries[globalIndex]
-        let fileURL = ScreenshotHistory.shared.fileURL(for: entry) as NSURL
-
-        // Use NSURL as the pasteboard writer — it automatically provides
-        // the file URL in all standard pasteboard types that apps expect
-        // (kPasteboardTypeFileURLPromise, NSFilenamesPboardType, public.file-url, etc.)
-        let dragItem = NSDraggingItem(pasteboardWriter: fileURL)
-
-        // Use the preview as the drag image
-        var cardRect = cardRects[filterIndex]
-        cardRect.origin.x -= scrollOffset
-        if let preview = previews[entry.id] {
-            dragItem.setDraggingFrame(cardRect, contents: preview)
+        let clicked = entries[globalIndex]
+        let ids = QSHistoryMultiSelect.dragIDs(current: selection, idsInOrder: filteredIDs(), clickedID: clicked.id)
+        var dragItems: [NSDraggingItem] = []
+        for (offset, id) in ids.enumerated() {
+            guard let entry = entries.first(where: { $0.id == id }) else { continue }
+            let fileURL = ScreenshotHistory.shared.fileURL(for: entry) as NSURL
+            let dragItem = NSDraggingItem(pasteboardWriter: fileURL)
+            var cardRect = cardRects[filterIndex]
+            cardRect.origin.x -= scrollOffset
+            cardRect.origin.x += CGFloat(offset) * 12
+            cardRect.origin.y += CGFloat(offset) * 8
+            let contents = previews[entry.id] ?? previews[clicked.id] ?? NSImage(size: NSSize(width: 1, height: 1))
+            dragItem.setDraggingFrame(cardRect, contents: contents)
+            dragItems.append(dragItem)
         }
+        guard !dragItems.isEmpty else { return }
 
         // Hide the panel and backdrop so the drag can reach the target app
         // (our windows are above everything and would block drop targets otherwise)
         controller?.hideForDrag()
 
-        beginDraggingSession(with: [dragItem], event: event, source: self)
+        beginDraggingSession(with: dragItems, event: event, source: self)
     }
 
     // MARK: - Click / Drag
@@ -1074,8 +1171,29 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
         guard !isDragging, mouseDownCardIndex >= 0,
               mouseDownCardIndex < filteredIndices.count else { return }
 
-        // Click — copy to clipboard
         let globalIndex = filteredIndices[mouseDownCardIndex]
+        guard let id = entries.indices.contains(globalIndex) ? entries[globalIndex].id : nil else { return }
+        let flags = event.modifierFlags
+        let command = flags.contains(.command)
+        let shift = flags.contains(.shift)
+        let order = filteredIDs()
+        if command && shift {
+            applySelection(QSHistoryMultiSelect.addRange(current: selection, idsInOrder: order, id: id), focus: mouseDownCardIndex)
+            return
+        }
+        if command {
+            applySelection(QSHistoryMultiSelect.toggle(current: selection, idsInOrder: order, id: id), focus: mouseDownCardIndex)
+            return
+        }
+        if shift {
+            applySelection(QSHistoryMultiSelect.replaceRange(current: selection, idsInOrder: order, id: id), focus: mouseDownCardIndex)
+            return
+        }
+        let pulled = QSHistoryMultiSelect.pullIDs(current: selection, idsInOrder: order, clickedID: id)
+        if pulled.count > 1 {
+            controller?.copyEntriesAndDismiss(ids: pulled)
+            return
+        }
         controller?.copyAndDismiss(index: globalIndex)
     }
 
@@ -1090,7 +1208,8 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
 
         guard clickedCard >= 0, clickedCard < filteredIndices.count else { return }
         let globalIndex = filteredIndices[clickedCard]
-        controller?.showContextMenu(for: globalIndex, at: point, in: self)
+        let ordered = filteredIDs().filter { selection.ids.contains($0) }
+        controller?.showContextMenu(for: globalIndex, selectedIDs: ordered, at: point, in: self)
     }
 
     // MARK: - Keyboard
@@ -1115,9 +1234,9 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
         case 53: // ESC
             controller?.dismiss()
         case 123: // Left arrow
-            moveSelection(by: -1)
+            moveSelection(by: -1, extend: event.modifierFlags.contains(.shift))
         case 124: // Right arrow
-            moveSelection(by: +1)
+            moveSelection(by: +1, extend: event.modifierFlags.contains(.shift))
         case 36, 76: // Return / Enter
             activateSelectedForCopy()
         case 49 where !cmd: // Space
@@ -1129,22 +1248,13 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
         }
     }
 
-    private func moveSelection(by delta: Int) {
+    private func moveSelection(by delta: Int, extend: Bool) {
         guard !filteredIndices.isEmpty else { return }
-        // If no selection yet, start at the leftmost (when moving right) or
-        // the rightmost (when moving left).
-        let current = selectedIndex
-        let next: Int
-        if current < 0 {
-            next = delta > 0 ? 0 : filteredIndices.count - 1
-        } else {
-            next = max(0, min(filteredIndices.count - 1, current + delta))
-        }
-        guard next != current else { return }
-        selectedIndex = next
-        scrollSelectedCardIntoView()
+        let order = filteredIDs()
+        let next = QSHistoryMultiSelect.step(current: selection, idsInOrder: order, delta: delta, extend: extend)
+        guard next != selection else { return }
+        applySelection(next, focus: QSHistoryMultiSelect.focusIndex(next, idsInOrder: order))
         prefetchPreviewsAroundVisible()
-        needsDisplay = true
     }
 
     /// Scrolls the card strip so the selected card is fully visible, with a
@@ -1169,8 +1279,35 @@ private final class HistoryPanelView: NSView, NSDraggingSource {
     }
 
     private func activateSelectedForCopy() {
+        let ids = QSHistoryMultiSelect.copyIDs(selection, idsInOrder: filteredIDs())
+        if ids.count > 1 {
+            controller?.copyEntriesAndDismiss(ids: ids)
+            return
+        }
+        if let id = ids.first, let index = entries.firstIndex(where: { $0.id == id }) {
+            controller?.copyAndDismiss(index: index)
+            return
+        }
         guard let idx = globalIndexForSelected() else { return }
         controller?.copyAndDismiss(index: idx)
+    }
+
+    private func filteredIDs() -> [String] {
+        filteredIndices.compactMap { entries.indices.contains($0) ? entries[$0].id : nil }
+    }
+
+    private func idAtFilterIndex(_ index: Int) -> String? {
+        guard filteredIndices.indices.contains(index) else { return nil }
+        let global = filteredIndices[index]
+        guard entries.indices.contains(global) else { return nil }
+        return entries[global].id
+    }
+
+    private func applySelection(_ next: QSHistoryMultiSelect, focus: Int) {
+        selection = next
+        selectedIndex = focus
+        scrollSelectedCardIntoView()
+        needsDisplay = true
     }
 
     private func activateSelectedForOpenEditor() {

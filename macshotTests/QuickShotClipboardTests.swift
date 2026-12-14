@@ -58,7 +58,7 @@ final class QuickShotClipboardTests: XCTestCase {
     }
     func testOldIndexDecodesWithDefaults() throws {
         let item = try JSONDecoder().decode(QSClipboardItem.self, from: Data("{\"id\":\"9CBB31BC-F2EF-4CCE-A68C-490E66B8F50B\",\"text\":\"old\"}".utf8))
-        XCTAssertFalse(item.pinned); XCTAssertEqual(item.kind, .text); XCTAssertEqual(item.text, "old")
+        XCTAssertFalse(item.pinned); XCTAssertEqual(item.kind, .text); XCTAssertEqual(item.text, "old"); XCTAssertNil(item.groupID)
     }
     func testRestartRestoresItems() async throws {
         let root = temporaryRoot(); defer { try? FileManager.default.removeItem(at: root) }
@@ -75,6 +75,55 @@ final class QuickShotClipboardTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent(item.id.uuidString + ".txt")), "payload")
         let restored = try await QSClipboardStore(directory: root).load()
         XCTAssertEqual(restored.first?.text, "payload"); XCTAssertEqual(restored.first?.richData, Data("rich".utf8))
+    }
+    func testHTMLSidecarRestores() async throws {
+        let root = temporaryRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let html = Data("<p>kept</p>".utf8)
+        let item = try QSClipboardItem(text: "kept", htmlData: html)
+        _ = try await QSClipboardStore(directory: root).insert(item)
+        let restored = try await QSClipboardStore(directory: root).load()
+        XCTAssertEqual(restored.first?.text, "kept")
+        XCTAssertEqual(restored.first?.htmlData, html)
+        let index = try Data(contentsOf: root.appendingPathComponent("index.json"))
+        let entries = try XCTUnwrap(JSONSerialization.jsonObject(with: index) as? [[String: Any]])
+        XCTAssertNil(entries.first?["htmlData"])
+        XCTAssertEqual(entries.first?["htmlFile"] as? String, item.id.uuidString + ".html")
+    }
+    func testScrollGroupSurvivesRestartAndALaterCopyKeepsItTogether() async throws {
+        let root = temporaryRoot(); defer { try? FileManager.default.removeItem(at: root) }
+        let top = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7S8AAAAASUVORK5CYII=")!
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 8, bitsPerPixel: 32))
+        rep.setColor(.systemRed, atX: 0, y: 0)
+        let bottom = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        var first = try QSClipboardItem(image: top, source: "QuickShot capture")
+        var second = try QSClipboardItem(image: bottom, source: "QuickShot capture")
+        first.groupID = "scroll-1"; second.groupID = "scroll-1"
+        second.date = first.date.addingTimeInterval(-0.001)
+        let store = QSClipboardStore(directory: root)
+        _ = try await store.insert(first)
+        _ = try await store.insert(second)
+        let restored = try await QSClipboardStore(directory: root).load()
+        XCTAssertEqual(restored.map(\.id), [first.id, second.id])
+        XCTAssertEqual(restored.map(\.groupID), ["scroll-1", "scroll-1"])
+        let index = try String(contentsOf: root.appendingPathComponent("index.json"))
+        XCTAssertTrue(index.contains("scroll-1"))
+        var recopied = try QSClipboardItem(image: top, source: "ChatGPT")
+        recopied.date = first.date.addingTimeInterval(10)
+        let kept = try await store.insert(recopied)
+        let snap = try XCTUnwrap(kept.first { $0.id == first.id })
+        XCTAssertEqual(snap.groupID, "scroll-1")
+        XCTAssertEqual(snap.source, "QuickShot capture")
+        XCTAssertEqual(snap.date, first.date)
+        XCTAssertEqual(kept.filter { $0.groupID == "scroll-1" }.count, 2)
+        var loose = try QSClipboardItem(text: "note", source: "Notes")
+        _ = try await store.insert(loose)
+        var again = try QSClipboardItem(text: "note", source: "ChatGPT")
+        again.date = loose.date.addingTimeInterval(5)
+        let bumped = try await store.insert(again)
+        let text = try XCTUnwrap(bumped.first { $0.kind == .text })
+        XCTAssertEqual(text.source, "ChatGPT")
+        XCTAssertEqual(text.date, again.date)
+        XCTAssertNil(text.groupID)
     }
     private func temporaryRoot() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 }

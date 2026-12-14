@@ -38,15 +38,19 @@ enum QuickCaptureMode: Int, CaseIterable {
     static let userDefaultsKey = "quickCaptureMode"
 
     static var current: QuickCaptureMode {
-        #if QUICKSHOT
-        // Automatic capture stays in local history and the clipboard. Export is explicit.
-        return .copyImage
-        #else
         guard let rawValue = UserDefaults.standard.object(forKey: userDefaultsKey) as? Int else {
             return .copyImage
         }
         return QuickCaptureMode(rawValue: rawValue) ?? .copyImage
-        #endif
+    }
+
+    /// Opens the editor after Enter / quick capture when the preference is on.
+    enum EditorAfterSelection {
+        static let defaultsKey = "quickCaptureOpenEditor"
+
+        static func shouldOpen(preferenceEnabled: Bool) -> Bool {
+            preferenceEnabled
+        }
     }
 
     static let settingsOrder: [QuickCaptureMode] = [

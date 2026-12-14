@@ -20,7 +20,7 @@ final class QSWindowController: NSWindowController, NSWindowDelegate {
         let navigation = QSUI.stack([
             QSButton("Clipboard & actions", symbol: "doc.on.clipboard") { [weak self] in guard let self, self.canLeaveWorkspace() else { return }; self.workflowView = nil; self.displayedID = nil; self.renderSelection() },
             NSView(),
-            QSButton("Clipboard shelf", symbol: "square.stack") { [weak coordinator] in coordinator?.showShelf() },
+            QSButton("History", symbol: "square.stack") { [weak coordinator] in coordinator?.showShelf() },
             QSButton("Capture", symbol: "viewfinder") { [weak self] in self?.window?.orderOut(nil); (NSApp.delegate as? AppDelegate)?.perform(NSSelectorFromString("captureScreen")) },
             QSButton("Custom workflows", symbol: "arrow.triangle.branch") { [weak self] in self?.showWorkflows() },
             QSButton("Clipboard settings", symbol: "gearshape") { [weak coordinator] in coordinator?.showSettings() }

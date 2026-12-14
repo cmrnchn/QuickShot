@@ -22,10 +22,9 @@ actor QSClipboardStore {
             var result = value
             if let file = result.imageFile {
                 let url = directory.appendingPathComponent(file)
-                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 33_554_432,
-                      let image = try? Data(contentsOf: url) else { return nil }
-                guard (try? QSImagePolicy.validate(image)) != nil else { return nil }
-                result.imageData = image
+                // The picture stays on disk until a visible card, a paste, or OCR needs it.
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 33_554_432, size > 0 else { return nil }
+                result.fileBytes = size
             }
             if let name = result.textFile {
                 let url = directory.appendingPathComponent(name)
@@ -41,6 +40,10 @@ actor QSClipboardStore {
                 let url = directory.appendingPathComponent(name)
                 guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_048_576, let data = try? Data(contentsOf: url) else { return nil }; result.richData = data
             }
+            if let name = result.htmlFile {
+                let url = directory.appendingPathComponent(name)
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_048_576, let data = try? Data(contentsOf: url) else { return nil }; result.htmlData = data
+            }
             return result
         }.sorted { $0.date > $1.date }
         loaded = true; return items
@@ -48,18 +51,49 @@ actor QSClipboardStore {
     func insert(_ item: QSClipboardItem) throws -> [QSClipboardItem] {
         _ = try load()
         var proposed = items
-        if let i = proposed.firstIndex(where: { $0.hash == item.hash && $0.kind == item.kind }) {
-            proposed[i].date = item.date; proposed[i].source = item.source
-            if let captureID = item.captureID { proposed[i].captureID = captureID }
-        } else { proposed.insert(item, at: 0) }
+        if item.groupID == nil,
+           let index = proposed.firstIndex(where: { $0.groupID == nil && $0.hash == item.hash && $0.kind == item.kind }) {
+            proposed[index].date = item.date
+            proposed[index].source = item.source
+            if let captureID = item.captureID { proposed[index].captureID = captureID }
+        } else {
+            proposed.insert(item, at: 0)
+        }
         proposed.sort { $0.date > $1.date }
         return try publish(retained(proposed))
     }
+    func insertGroup(_ group: [QSClipboardItem], id: String) throws -> [QSClipboardItem] {
+        _ = try load()
+        guard !items.contains(where: { $0.groupID == id }) else { return items }
+        let proposed = retained((group + items).sorted { $0.date > $1.date })
+        guard proposed.filter({ $0.groupID == id }).count == group.count else {
+            throw QSError.message("The scroll capture pages exceed the clipboard history limit.")
+        }
+        return try publish(proposed)
+    }
+
     private func retained(_ proposed: [QSClipboardItem]) -> [QSClipboardItem] {
-        var count = 0, bytes = 0
+        let groups = Dictionary(grouping: proposed.filter { $0.groupID != nil }, by: { $0.groupID ?? "" })
+        var keptGroups = Set<String>()
+        var judgedGroups = Set<String>()
+        var count = 0
+        var bytes = 0
         return proposed.filter { value in
+            if let id = value.groupID, let group = groups[id] {
+                if judgedGroups.insert(id).inserted {
+                    let unpinned = group.filter { !$0.pinned }
+                    let groupBytes = unpinned.reduce(0) { $0 + $1.byteCount }
+                    if unpinned.count != group.count || (count + group.count <= maximumCount && bytes + groupBytes <= maximumBytes) {
+                        keptGroups.insert(id)
+                        count += unpinned.count
+                        bytes += groupBytes
+                    }
+                }
+                return keptGroups.contains(id)
+            }
             if value.pinned { return true }
-            count += 1; bytes += value.byteCount
+            count += 1
+            bytes += value.byteCount
             return count <= maximumCount && bytes <= maximumBytes
         }
     }
@@ -73,11 +107,17 @@ actor QSClipboardStore {
     }
     func setPinned(_ id: UUID, _ value: Bool) throws -> [QSClipboardItem] {
         _ = try load(); var proposed = items
-        guard let index = proposed.firstIndex(where: { $0.id == id }) else { return items }
-        proposed[index].pinned = value
+        guard let item = proposed.first(where: { $0.id == id }) else { return items }
+        for index in proposed.indices where proposed[index].id == id || (item.groupID != nil && proposed[index].groupID == item.groupID) {
+            proposed[index].pinned = value
+        }
         return try publish(proposed)
     }
-    func remove(_ id: UUID) throws -> [QSClipboardItem] { _ = try load(); return try publish(items.filter { $0.id != id }) }
+    func remove(_ id: UUID) throws -> [QSClipboardItem] {
+        _ = try load()
+        guard let item = items.first(where: { $0.id == id }) else { return items }
+        return try publish(items.filter { $0.id != id && (item.groupID == nil || $0.groupID != item.groupID) })
+    }
     private func publish(_ proposed: [QSClipboardItem]) throws -> [QSClipboardItem] {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var localDirectory = directory
@@ -96,6 +136,11 @@ actor QSClipboardStore {
                 if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
                 entry.richFile = name; entry.richData = nil
             }
+            if let data = item.htmlData {
+                let name = item.id.uuidString + ".html"; let file = directory.appendingPathComponent(name)
+                if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
+                entry.htmlFile = name; entry.htmlData = nil
+            }
             if let text = item.ocrText {
                 let name = item.id.uuidString + ".ocr.txt"
                 try Data(text.utf8).write(to: directory.appendingPathComponent(name), options: .atomic)
@@ -111,7 +156,7 @@ actor QSClipboardStore {
         let obsolete = items.filter { old in !proposed.contains { $0.id == old.id } }
         items = proposed
         for old in obsolete {
-            for name in [old.imageFile, old.text != nil ? old.id.uuidString + ".txt" : nil, old.richData != nil ? old.id.uuidString + ".rtf" : nil, old.ocrText != nil ? old.id.uuidString + ".ocr.txt" : nil].compactMap({ $0 }) { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
+            for name in [old.imageFile, old.text != nil ? old.id.uuidString + ".txt" : nil, old.richData != nil ? old.id.uuidString + ".rtf" : nil, old.htmlData != nil ? old.id.uuidString + ".html" : nil, old.ocrText != nil ? old.id.uuidString + ".ocr.txt" : nil].compactMap({ $0 }) { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
         }
         return items
     }

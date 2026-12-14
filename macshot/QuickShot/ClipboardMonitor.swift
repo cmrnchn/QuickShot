@@ -39,7 +39,9 @@ final class QSClipboardMonitor {
             } else if let tiff = pasteboard.data(forType: .tiff) {
                 item = try QSClipboardItem(image: tiff, source: name)
             } else if let text = pasteboard.string(forType: .string), !text.isEmpty {
-                item = try QSClipboardItem(text: text, source: name, richData: pasteboard.data(forType: .rtf))
+                let html = pasteboard.data(forType: .html)
+                let boundedHTML = (html?.count ?? 0) <= 1_048_576 ? html : nil
+                item = try QSClipboardItem(text: text, source: name, richData: pasteboard.data(forType: .rtf), htmlData: boundedHTML)
             } else { item = nil }
             guard QSClipboardPolicy.accept(types: types, before: generation, after: pasteboard.changeCount, own: ownChange) else { return }
             if let item { onItem?(item) }

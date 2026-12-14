@@ -210,11 +210,15 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
     /// The intended final frame — used instead of window.frame to avoid reading
     /// intermediate positions during slide-in or reflow animations.
     private var targetFrame: NSRect = .zero
+    private var autoDismissEnabled = true
+    private var dismissAfterCopy = true
     private var dismissDragStartFrame: NSRect?
     private var isInteractiveDismissActive = false
     private var isScrollDismissHostActive = false
     private var quickLookURL: URL?
     var onDismiss: (() -> Void)?
+    /// Body click. When set, it runs instead of dismissing the thumbnail.
+    var onPrimaryClick: (() -> Void)?
 
     // Action callbacks
     var onCopy:     (() -> Void)?
@@ -263,9 +267,38 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
         let finalY   = max(screenFrame.minY + padding, clampedY)
 
         let startX = corner.isLeft ? screenFrame.minX - thumbSize.width - 10 : screenFrame.maxX + 10
+        autoDismissEnabled = true
+        dismissAfterCopy = true
+        present(thumbSize: thumbSize,
+                finalFrame: NSRect(x: finalX, y: finalY, width: thumbSize.width, height: thumbSize.height),
+                startX: startX,
+                letterbox: nil)
+    }
 
+    /// A sized thumbnail, used for the scroll-capture clip column.
+    func show(frame: NSRect, letterbox: Bool, autoDismiss: Bool, dismissAfterCopy: Bool) {
+        guard image.size.width > 0, image.size.height > 0, frame.width > 1, frame.height > 1 else { return }
+        corner = .bottomRight
+        autoDismissEnabled = autoDismiss
+        self.dismissAfterCopy = dismissAfterCopy
+        let startX = (NSScreen.preferred?.visibleFrame.maxX ?? frame.maxX) + 10
+        present(thumbSize: frame.size, finalFrame: frame, startX: startX, letterbox: letterbox)
+    }
+
+    func setFrame(_ frame: NSRect) {
+        guard let window, !isInteractiveDismissActive, targetFrame != frame else { return }
+        targetFrame = frame
+        thumbnailView?.setThumbSize(frame.size)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.25
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().setFrame(frame, display: true)
+        }
+    }
+
+    private func present(thumbSize: NSSize, finalFrame: NSRect, startX: CGFloat, letterbox: Bool?) {
         let panel = NSPanel(
-            contentRect: NSRect(x: startX, y: finalY, width: thumbSize.width, height: thumbSize.height),
+            contentRect: NSRect(x: startX, y: finalFrame.minY, width: thumbSize.width, height: thumbSize.height),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -279,7 +312,7 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary]
         panel.acceptsMouseMovedEvents = true
 
-        let view = ThumbnailView(image: image, thumbSize: thumbSize)
+        let view = ThumbnailView(image: image, thumbSize: thumbSize, fitsImage: letterbox)
         view.frame = NSRect(origin: .zero, size: thumbSize)
         view.autoresizingMask = [.width, .height]
         view.dismissesTowardLeft = corner.isLeft
@@ -290,8 +323,13 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
         view.onDismissDragEnded = { [weak self] offset in self?.endDismissDrag(offset: offset) }
         view.onDismissDragCancelled = { [weak self] in self?.cancelDismissDrag() }
         view.onContextMenu = { [weak self] event, view in self?.showContextMenu(event: event, in: view) }
+        view.onPrimaryClick = { [weak self] in self?.onPrimaryClick?() }
         view.onClose    = { [weak self] in self?.dismiss() }
-        view.onCopy     = { [weak self] in self?.onCopy?();     self?.dismiss() }
+        view.onCopy     = { [weak self] in
+            guard let self else { return }
+            self.onCopy?()
+            if self.dismissAfterCopy { self.dismiss() }
+        }
         view.onSave     = { [weak self] in self?.onSave?();     self?.dismiss() }
         view.onPin      = { [weak self] in self?.onPin?();      self?.dismiss() }
         view.onEdit     = { [weak self] in self?.onEdit?();     self?.dismiss() }
@@ -308,7 +346,6 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
         self.window = panel
         self.thumbnailView = view
 
-        let finalFrame = NSRect(x: finalX, y: finalY, width: thumbSize.width, height: thumbSize.height)
         targetFrame = finalFrame
 
         panel.orderFrontRegardless()
@@ -330,6 +367,7 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
     private func scheduleAutoDismiss() {
         dismissTask?.cancel()
         dismissTask = nil
+        guard autoDismissEnabled else { return }
         let seconds = UserDefaults.standard.object(forKey: "thumbnailAutoDismiss") as? Int ?? 5
         guard seconds > 0 else { return }
         let task = DispatchWorkItem { [weak self] in self?.animateOut() }
@@ -680,6 +718,7 @@ class FloatingThumbnailController: NSObject, NSDraggingSource, QLPreviewPanelDat
 private class ThumbnailView: NSView {
 
     var onDragStarted: ((NSEvent) -> Void)?
+    var onPrimaryClick: (() -> Void)?
     var onClose:    (() -> Void)?
     var onCopy:     (() -> Void)?
     var onSave:     (() -> Void)?
@@ -707,8 +746,8 @@ private class ThumbnailView: NSView {
     }
 
     private var image: NSImage
-    private let thumbSize: NSSize
-    private let fitsImageInPreview = UserDefaults.standard.bool(forKey: "thumbnailLetterbox")
+    private var thumbSize: NSSize
+    private let fitsImageInPreview: Bool
     private var dragStartScreenPoint: NSPoint?
     private var dragMode: DragMode = .idle
     private var dismissDragOffset: CGFloat = 0
@@ -764,7 +803,8 @@ private class ThumbnailView: NSView {
     private var controlScale: CGFloat {
         guard thumbSize.width > 0, thumbSize.height > 0 else { return 1 }
         let baseScale = min(bounds.width / 240, bounds.height / 160)
-        return min(max(baseScale, 0.55), 2.0)
+        let floor: CGFloat = min(thumbSize.width, thumbSize.height) < 120 ? 0.4 : 0.55
+        return min(max(baseScale, floor), 2.0)
     }
 
     private var thumbnailDrawRect: NSRect {
@@ -780,11 +820,18 @@ private class ThumbnailView: NSView {
         max(minimum, round(value * controlScale))
     }
 
-    init(image: NSImage, thumbSize: NSSize) {
+    init(image: NSImage, thumbSize: NSSize, fitsImage: Bool?) {
         self.image = image
         self.thumbSize = thumbSize
+        self.fitsImageInPreview = fitsImage ?? UserDefaults.standard.bool(forKey: "thumbnailLetterbox")
         super.init(frame: .zero)
         updateTrackingArea()
+    }
+
+    func setThumbSize(_ size: NSSize) {
+        thumbSize = size
+        frame = NSRect(origin: .zero, size: size)
+        needsDisplay = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -1047,8 +1094,11 @@ private class ThumbnailView: NSView {
         if copyBtnRect.contains(p)   { onCopy?();   return }
         if saveBtnRect.contains(p)   { onSave?();   return }
 
-        // Click anywhere else on thumbnail — dismiss
-        if isHovering { onClose?() }
+        // A scroll capture opens its clips from this click. Other thumbnails dismiss.
+        if isHovering {
+            if let onPrimaryClick { onPrimaryClick(); return }
+            onClose?()
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {

@@ -77,7 +77,7 @@ class HotkeyManager {
             case .openFromClipboard: return L("Open from Clipboard")
             case .captureLastArea: return L("Capture Last Area")
             case .pinFromClipboard: return L("Pin from Clipboard")
-            case .clipboardShelf: return "Clipboard History"
+            case .clipboardShelf: return "History Panel"
             case .clearHistory: return L("Clear History")
             }
         }
@@ -139,12 +139,26 @@ class HotkeyManager {
         var ref: EventHotKeyRef?
         var hotkeyID = EventHotKeyID(signature: OSType(0x4D53_4854), id: UInt32(slot.rawValue))
 
-        let status = RegisterEventHotKey(
+        // Exclusive so the front app does not also receive the key. A
+        // non-exclusive Option+D still reaches Ghostty, which treats it as
+        // kill-word and never starts scroll capture.
+        let target = GetApplicationEventTarget()
+        var status = RegisterEventHotKey(
             keyCode, modifiers, hotkeyID,
-            GetApplicationEventTarget(), 0, &ref
+            target, UInt32(kEventHotKeyExclusive), &ref
         )
+        if status != noErr {
+            status = RegisterEventHotKey(
+                keyCode, modifiers, hotkeyID,
+                target, 0, &ref
+            )
+        }
         if status == noErr, let ref = ref {
             hotKeyRefs[slot] = ref
+        } else {
+            os_log("hotkey register failed slot=%{public}d key=%{public}u mods=%{public}u status=%{public}d",
+                   log: hotkeyLog, type: .error,
+                   slot.rawValue, keyCode, modifiers, status)
         }
         return status
     }
@@ -171,8 +185,11 @@ class HotkeyManager {
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
+        // The handler has to sit on the same target RegisterEventHotKey
+        // notifies. The dispatcher target never sees those events for a
+        // menu-bar agent, so the shortcut is registered and then dropped.
         InstallEventHandler(
-            GetEventDispatcherTarget(),
+            GetApplicationEventTarget(),
             { (_, event, userData) -> OSStatus in
                 guard let userData = userData, let event = event else { return OSStatus(eventNotHandledErr) }
                 let mgr = Unmanaged<HotkeyManager>.fromOpaque(userData).takeUnretainedValue()
