@@ -9,7 +9,7 @@ Run `scripts/build-quickshot.sh`. It prints the absolute path to an ad-hoc signe
 sandboxed local `QuickShot.app`. Open that app in Finder. It uses bundle ID
 `com.cameroncohen.QuickShot`, with independent preferences and sandbox storage.
 The stock macshot Debug/Release configurations and update feed remain available;
-QuickShot does not run the stock updater. No migration or installation replacement
+QuickShot does not run the stock updater; it checks its own GitHub Releases feed (see quickshot-releases.md). No migration or installation replacement
 is performed.
 
 Your configured Option+V opens Clipboard History (configurable in Preferences). The menu bar

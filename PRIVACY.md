@@ -40,7 +40,7 @@ macshot integrates with the following optional third-party services. Use of thes
 
 ### Sparkle (auto-updates)
 - **Purpose:** Check for and install QuickShot updates.
-- **Data sent:** A request to `https://raw.githubusercontent.com/CMRNCHN/QuickShot/codex/visual-shelf/appcast-quickshot.xml` to check for new versions. No personal data is included in the request. QuickShot does not request the macshot appcast.
+- **Data sent:** A request to `https://github.com/CMRNCHN/QuickShot/releases/latest/download/appcast.xml` to check for new versions. No personal data is included in the request. QuickShot does not request the macshot appcast.
 
 ## Permissions
 

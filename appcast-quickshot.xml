@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>QuickShot</title>
-    <link>https://github.com/CMRNCHN/QuickShot</link>
-    <description>QuickShot updates. Items here are QuickShot builds signed with QuickShot's own key.</description>
-    <language>en</language>
-  </channel>
-</rss>

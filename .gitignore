@@ -10,3 +10,6 @@ DerivedData/
 __pycache__/
 *.pyc
 *.profraw
+
+# Captured copies of real app data (clipboard history, preferences). Never commit.
+work/v2-baseline/production-*

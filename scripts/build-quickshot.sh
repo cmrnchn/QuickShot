@@ -12,7 +12,7 @@ if [[ "$identity" == "-" ]] || ! security find-identity -v -p codesigning | /usr
     echo "A stable QuickShot signing identity is required. Set QUICKSHOT_SIGNING_IDENTITY to an available certificate SHA-1." >&2
     exit 1
 fi
-# Sparkle checks QuickShot's own feed. Its bundled executable code still needs signing.
+# Sparkle checks QuickShot's GitHub Releases feed (docs/quickshot-releases.md). Its bundled executable code still needs signing.
 while IFS= read -r -d '' component; do codesign --force --sign "$identity" "$component"; done < <(find "$app/Contents/Frameworks" -depth \( -name '*.xpc' -o -name '*.app' -o -name '*.framework' \) -print0)
 codesign --force --sign "$identity" --entitlements Configuration/QuickShot.entitlements "$app"
 codesign --verify --deep --strict "$app"

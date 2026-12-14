@@ -29,6 +29,12 @@ final class QuickShotMacshotParityTests: XCTestCase {
         XCTAssertNil(UpdateFeedPolicy.dedicatedFeed(urlString: UpdateFeedPolicy.upstreamMacshotFeed))
         XCTAssertNil(UpdateFeedPolicy.dedicatedFeed(urlString: "https://github.com/sw33tLie/macshot/raw/main/appcast.xml"))
         XCTAssertNil(UpdateFeedPolicy.dedicatedFeed(urlString: "not a url"))
+        XCTAssertNil(UpdateFeedPolicy.dedicatedFeed(urlString: "http://github.com/CMRNCHN/QuickShot/releases/latest/download/appcast.xml"))
+
+        let releases = try XCTUnwrap(UpdateFeedPolicy.dedicatedFeed(urlString: UpdateFeedPolicy.quickShotFeed))
+        XCTAssertTrue(UpdateFeedPolicy.isQuickShotReleasesFeed(releases))
+        XCTAssertEqual(releases.absoluteString, "https://github.com/CMRNCHN/QuickShot/releases/latest/download/appcast.xml")
+        XCTAssertFalse(UpdateFeedPolicy.isQuickShotReleasesFeed(try XCTUnwrap(URL(string: "https://github.com/sw33tLie/macshot/releases/latest/download/appcast.xml"))))
         XCTAssertNil(UpdateFeedPolicy.dedicatedFeed(from: [:]))
 
         let dedicated = try XCTUnwrap(UpdateFeedPolicy.dedicatedFeed(

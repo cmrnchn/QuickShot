@@ -4,13 +4,19 @@ import Foundation
 /// macshot builds, and installing one would replace this app.
 enum UpdateFeedPolicy {
     static let upstreamMacshotFeed = "https://raw.githubusercontent.com/sw33tLie/macshot/main/appcast.xml"
-    static let quickShotFeed = "https://raw.githubusercontent.com/CMRNCHN/QuickShot/codex/visual-shelf/appcast-quickshot.xml"
+    static let quickShotFeed = "https://github.com/CMRNCHN/QuickShot/releases/latest/download/appcast.xml"
 
     /// A feed this app may check. The macshot appcast is refused. A missing
     /// URL means automatic updates stay off until a dedicated feed exists.
     static func dedicatedFeed(from info: [String: Any]) -> URL? {
         guard let raw = info["SUFeedURL"] as? String else { return nil }
         return dedicatedFeed(urlString: raw)
+    }
+
+    /// True for QuickShot's own GitHub Releases feed.
+    static func isQuickShotReleasesFeed(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.host?.lowercased() == "github.com" else { return false }
+        return url.path.lowercased().hasPrefix("/cmrnchn/quickshot/releases/")
     }
 
     static func dedicatedFeed(urlString: String) -> URL? {
